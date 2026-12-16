@@ -15,7 +15,8 @@ from .geometry import Point, dist, heading, norm, rotate, transform, turn
 from .layout import (ROLES, SNAP, SNAP_ANGLE, Endpoint, Layout, LayoutError, Part, Track,
                      role_key)
 
-SPECIAL = ("terminal", "rerailer", "reverse", "bumper", "crossing")
+SPECIAL = ("terminal", "rerailer", "reverse", "reversing", "bumper", "buffer", "crossing", "feeder",
+           "uncoupler", "adjustable", "conv.", "signal", "pit track")
 LONGEST_RUN = 240.0         # inches of straight track in the middle
 KEEP = 400                  # solutions kept, best first
 BEND_COST = 5.0             # degrees of curve that count as much as one more piece
@@ -45,7 +46,7 @@ def moves(parts, turnouts=False) -> list[Move]:
     """Every way through the parts, leaving out repeats and special-purpose pieces."""
     out, seen = [], set()
     for p in parts:
-        if any(w in p.description.lower() for w in SPECIAL):
+        if p.doubt or any(w in p.description.lower() for w in SPECIAL):
             continue
         if len(p.ends) != 2 and not (turnouts and len(p.ends) == 3):
             continue

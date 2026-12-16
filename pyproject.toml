@@ -7,13 +7,31 @@ name = "xtrackcad-mcp"
 version = "0.1.0"
 description = "MCP server that lets an AI read, build, check and draw XTrackCAD track plans"
 readme = "README.md"
-license = "GPL-2.0-or-later"
+license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["mcp>=2.3", "cairocffi>=1.7"]
+keywords = ["mcp", "xtrackcad", "model railroad", "track plan", "On30", "HO", "N scale"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Programming Language :: Python :: 3",
+    "Topic :: Games/Entertainment",
+]
+dependencies = [
+    "mcp>=2.3,<3",
+    "uvicorn>=0.30",
+    "cairocffi>=1.7; sys_platform != 'win32'",
+    "pycairo>=1.26; sys_platform == 'win32'",
+]
 
 [project.optional-dependencies]
-test = ["pytest", "pillow"]
+test = ["pytest", "pillow", "httpx2", "jsonschema"]
+
+[project.urls]
+Homepage = "https://github.com/KK4HFJ/xtrackcad-mcp"
+Issues = "https://github.com/KK4HFJ/xtrackcad-mcp/issues"
+Changelog = "https://github.com/KK4HFJ/xtrackcad-mcp/blob/main/CHANGELOG.md"
 
 [project.scripts]
 xtrackcad-mcp = "xtcmcp.server:main"

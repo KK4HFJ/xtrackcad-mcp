@@ -4,10 +4,13 @@ from __future__ import annotations
 import io
 import math
 
-import cairocffi as cairo
+try:
+    import cairo                # pycairo, which brings cairo with it on Windows
+except ImportError:
+    import cairocffi as cairo
 
 from .geometry import Arc, Line, heading, transform
-from .layout import Layout, Track
+from .layout import GAUGES, Layout, Track
 from .xtcfile import tokens, unquote
 
 MARGIN = 6.0            # inches of layout around the room
@@ -59,6 +62,7 @@ class Sheet:
     def __init__(self, layout: Layout, dpi: float, svg: bool, labels: bool):
         self.layout, self.dpi, self.labels = layout, dpi, labels
         self.room = layout.room
+        self.k = layout.gauge / GAUGES["HO"]     # sizes below are for 16.5 mm gauge
         box = layout.bounds() or (0, 0, 0, 0)
         self.x0, self.y0 = min(0, box[0]) - MARGIN, min(0, box[1]) - MARGIN
         self.w = max(self.room[0], box[2]) + MARGIN - self.x0
@@ -149,7 +153,7 @@ class Sheet:
         color = RED if bad else TINT[self.layout.role(t)]
         if t.kind == "TURNOUT":
             self.shapes(t.record.lines[1:], t.origin, t.angle)
-        gauge = 0.6496
+        gauge, k = self.layout.gauge, self.k
         self.ties(t)
         done = set()
         for r in t.routes:
@@ -159,33 +163,34 @@ class Sheet:
                     continue
                 done.add(key)
                 for side in (-gauge / 2, gauge / 2):
-                    self.stroke(_beside(s, side), color, 0.14 if bad else 0.08)
+                    self.stroke(_beside(s, side), color, (0.14 if bad else 0.08) * k)
         if not t.routes and t.ends:         # one-ended parts such as bumpers
             e = t.ends[0]
             dx, dy = heading(e.angle + 180)
-            self.stroke([e.pos, (e.pos[0] + 2.5 * dx, e.pos[1] + 2.5 * dy)], color, gauge)
+            self.stroke([e.pos, (e.pos[0] + 2.5 * k * dx, e.pos[1] + 2.5 * k * dy)], color, gauge)
         for e in t.ends:
             dx, dy = heading(e.angle + 90)
-            half = 0.5 if e.joined is not None else 1.0
+            half = (0.5 if e.joined is not None else 1.0) * k
             self.stroke([(e.pos[0] - dx * half, e.pos[1] - dy * half),
                          (e.pos[0] + dx * half, e.pos[1] + dy * half)],
                         EDGE if e.joined is not None else RED if bad else (0, 0.45, 0.9), 0.08)
 
     def ties(self, t: Track):
-        ways = [r.segs for r in t.routes]
+        ways, k = [r.segs for r in t.routes], self.k
         if len(t.ends) == 1:        # bumpers: the track inward from the only joint
             dx, dy = heading(t.ends[0].angle + 180)
             x, y = t.ends[0].pos
-            ways = [[Line((x, y), (x + 2.5 * dx, y + 2.5 * dy))]]
+            ways = [[Line((x, y), (x + 2.5 * k * dx, y + 2.5 * k * dy))]]
         for s in (s for way in ways for s in way):
-            n = max(1, round(s.length / TIE_SPACING))
+            n = max(1, round(s.length / (TIE_SPACING * k)))
             for i in range(n):
                 at = (i + 0.5) / n * s.length
                 a, b = s.at(max(0, at - 0.05)), s.at(min(s.length, at + 0.05))
                 d = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
-                ox, oy = (b[1] - a[1]) / d * TIE_LENGTH / 2, -(b[0] - a[0]) / d * TIE_LENGTH / 2
+                half = TIE_LENGTH * k / 2
+                ox, oy = (b[1] - a[1]) / d * half, -(b[0] - a[0]) / d * half
                 x, y = s.at(at)
-                self.stroke([(x - ox, y - oy), (x + ox, y + oy)], TIE, TIE_WIDTH)
+                self.stroke([(x - ox, y - oy), (x + ox, y + oy)], TIE, TIE_WIDTH * k)
 
     def names(self, t: Track):
         if t.routes:

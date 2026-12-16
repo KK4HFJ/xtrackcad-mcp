@@ -19,6 +19,10 @@ ROLES = {"main": "Main", "climb": "Climb", "spur": "Spur", "siding": "Siding",
          "runaround": "Run-around", "loop": "Loop", "industry": "Industry",
          "cassette": "Cassette", "gate": "Gate"}
 
+# Track gauge in inches for the common scales. Others are drawn and measured as HO.
+GAUGES = {"HO": 0.6496, "OO": 0.6496, "On30": 0.6496, "N": 0.3543, "HOn30": 0.3543, "HOn3": 0.413,
+          "TT": 0.472, "S": 0.875, "O": 1.25, "On3": 0.75, "Z": 0.256, "G": 1.77}
+
 
 class LayoutError(ValueError):
     pass
@@ -207,18 +211,34 @@ class Part:
     def number(self):
         return self._field(2)
 
+    @property
+    def doubt(self) -> str:
+        """Why not to trust this part: XTrackCAD draws N straight 44883, "15 in", 10 in long."""
+        m = re.search(r'\bStraight ([\d.]+)(?:"|in)$', self.description)
+        if not m or len(self.ends) != 2:
+            return ""
+        length = dist(self.ends[0].pos, self.ends[1].pos)
+        return "" if abs(length - float(m[1])) < 0.1 else (
+            f"the name says {m[1]} in but the library draws it {length:g} in long; measure one")
+
 
 def load_library(path) -> list[Part]:
     parts, section = [], ""
     for r in XtcFile.read(path).records:
         if r.kind == "SUBCONTENTS":
             section = r.lines[0].split(" ", 1)[1].split(" - ")[-1].strip()
-        if r.kind != "TURNOUT" or len(r.head) > 3:      # longer heads are turntables and the like
+        if r.kind != "TURNOUT":
             continue
+        title = unquote(r.head[2]) if len(r.head) == 3 else ""
+        if not title:           # an inch mark inside the quotes, or a turntable and the like
+            m = re.fullmatch(r'TURNOUT\s+\S+\s+"([^\t]*\t[^\t]*\t[^\t]*)"\s*', r.lines[0])
+            if not m:
+                continue
+            title = m[1].replace('""', '"')
         ends = [Endpoint((float(t[1]), float(t[2])), float(t[3]))
                 for t in map(tokens, r.lines[1:]) if t and t[0] == "E"]
         body = [x for x in r.lines[1:] if x.strip() and not re.match(r"\s*(E\s|END)", x)]
-        parts.append(Part(unquote(r.head[2]), section, ends, body))
+        parts.append(Part(title, section, ends, body))
     return parts
 
 
@@ -229,8 +249,8 @@ def find_part(parts: list[Part], query: str) -> Part:
 
     def title(p):
         return p.title.lower().replace("\t", " ")
-    found = [p for p in parts if q in (p.number.lower(), p.description.lower())
-             or q in p.number.lower().split("/")]
+    found = [p for p in parts if q in (p.number.lower(), p.description.lower())]
+    found = found or [p for p in parts if q in p.number.lower().split("/")]
     found = found or [p for p in parts if all(w in title(p).split() for w in words)]
     found = found or [p for p in parts if all(w in title(p) for w in words)]
     if len(found) == 1:
@@ -267,6 +287,11 @@ class Layout:
     @property
     def scale(self):
         return self.doc.value("SCALE")
+
+    @property
+    def gauge(self) -> float:
+        """Distance between the rails, inches."""
+        return GAUGES.get(self.scale, GAUGES["HO"])
 
     @property
     def version(self) -> int:

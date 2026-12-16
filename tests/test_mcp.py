@@ -52,7 +52,7 @@ async def server(folder):
         yield Tools(s)
 
 
-def ink(png: bytes) -> Image.Image:
+def ink(png: bytes, pale=200) -> Image.Image:
     """The inside of the room as a 1-bit picture, 10 pixels to the inch, cropped at its border."""
     im = Image.open(io.BytesIO(png)).convert("L")
     dark = im.point(lambda v: 255 if v < 100 else 0)
@@ -61,12 +61,12 @@ def ink(png: bytes) -> Image.Image:
     rows = [y for y in range(h) if sum(px[x, y] > 0 for x in range(w)) > 0.7 * w]
     cols = [x for x in range(w) if sum(px[x, y] > 0 for y in range(h)) > 0.45 * h]
     box = (cols[0] + 4, rows[0] + 4, cols[-1] - 3, rows[-1] - 3)
-    return im.point(lambda v: 255 if v < 200 else 0).crop(box)
+    return im.point(lambda v: 255 if v < pale else 0).crop(box)
 
 
-def agreement(a: bytes, b: bytes) -> tuple[float, float]:
+def agreement(a: bytes, b: bytes, pale=200) -> tuple[float, float]:
     """Share of each picture's ink that lies within 3 pixels (0.3 in) of the other's."""
-    p, q = ink(a), ink(b)
+    p, q = ink(a, pale), ink(b, pale)
     assert abs(p.width - q.width) <= 3 and abs(p.height - q.height) <= 3, (p.size, q.size)
     size = min(p.width, q.width), min(p.height, q.height)
     p, q = (i.crop((0, 0, *size)) for i in (p, q))

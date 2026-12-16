@@ -16,7 +16,6 @@ from .stock import cut_length, facing, span, straight_run
 
 RULES_DIR = Path(__file__).parent / "rules"
 EPS = 1e-3
-HALF_GAUGE = 0.325                    # from the centerline to a rail, for On30 and HO
 DECK_STEP = 0.25                      # railhead this far outside a deck's heights still counts
 EASE_SLACK = 0.05                     # an easement is drawn in short straight lines
 STEP = 0.05             # sampling step for fouling points, inches
@@ -24,8 +23,26 @@ LONGEST_GAP = 36.0      # two open ends in line and this close are one gap, inch
 ANY_LENGTH = 0.5        # shortest side-by-side run worth reporting, inches
 
 
+def rule_names() -> list[str]:
+    return sorted(p.stem for p in RULES_DIR.glob("*.json"))
+
+
+def default_rules(scale: str) -> str | None:
+    """The included rule set for a scale, if there is one."""
+    return {"On30": "cmt", "HO": "ho-default", "N": "n-default"}.get(scale)
+
+
+def rules_for(layout: Layout, name: str = "") -> dict:
+    """The named rule set, or the one for the layout's scale."""
+    name = name or default_rules(layout.scale)
+    if not name:
+        raise ValueError(f"there is no included rule set for {layout.scale} scale; name one of "
+                         f"{', '.join(rule_names())}, or add your own")
+    return load_rules(name)
+
+
 def load_rules(name="cmt") -> dict:
-    names = sorted(p.stem for p in RULES_DIR.glob("*.json"))
+    names = rule_names()
     if name not in names:
         raise ValueError(f"no rule set {name!r}; available: {', '.join(names)}")
     return json.loads((RULES_DIR / f"{name}.json").read_text("utf-8"))
@@ -39,6 +56,7 @@ def _fault(rule, message, tracks, at, value, limit):
 class Checker:
     def __init__(self, layout: Layout, rules: dict):
         self.layout, self.rules = layout, rules
+        self.half_gauge = rules.get("gauge", layout.gauge) / 2
         self.role = {t.id: layout.role(t) for t in layout.tracks.values()}
         self.z = layout.elevations()
         self.routes = [r for t in layout.tracks.values() for r in t.routes]
@@ -60,6 +78,10 @@ class Checker:
         warnings = [f for warning, f in edges if warning]
         rough = sorted(t.id for t in self.layout.tracks.values() if t.kind in APPROXIMATE)
         notes = []
+        made_for = self.rules.get("scales")
+        if made_for and self.layout.scale not in made_for:
+            notes.append(f"these rules are for {' and '.join(made_for)}, but the layout is "
+                         f"{self.layout.scale}")
         if rough:
             notes.append(f"{len(rough)} easement, Bezier or turntable tracks were measured as "
                          "straight lines, so their radius was not checked")
@@ -72,7 +94,22 @@ class Checker:
                          f"{sorted(self.no_deck)}")
         return {"rules": self.rules["name"], "ok": not faults, "faults": faults,
                 "warnings": warnings,
-                "notes": notes, "approximated_tracks": rough}
+                "notes": notes, "approximated_tracks": rough, **self.car_spots()}
+
+    def car_spots(self) -> dict:
+        """About how many cars each siding, run-around, spur or industry track holds."""
+        size = self.rules.get("car_spot_in")
+        if not size:
+            return {}
+        plain = [(r, r.length) for r in self.routes if len(r.track.ends) <= 2
+                 and self.role[r.track.id] in ("siding", "runaround", "spur", "industry")]
+        out = []
+        for run in self._grouped(plain):
+            length = sum(n for _, n in run)
+            out.append({"tracks": sorted(r.track.id for r, _ in run),
+                        "role": self.role[run[0][0].track.id], "length": round(length, 2),
+                        "cars": int(length / size + EPS)})
+        return {"car_spots": out}
 
     # --- helpers -------------------------------------------------------------
     def _roles_met(self, r: Route) -> list[str]:
@@ -345,7 +382,7 @@ class Checker:
         w, h = self.layout.room
         hits, where = [], {}
         for r in self.routes:
-            room, p = min((min(x, y, w - x, h - y) - HALF_GAUGE, (x, y)) for x, y in r.points())
+            room, p = min((min(x, y, w - x, h - y) - self.half_gauge, (x, y)) for x, y in r.points())
             own = all(any(d.low - DECK_STEP <= z <= d.high + DECK_STEP for d in self.decks)
                       for z in self._heights(r))
             need = 0 if own else back
@@ -416,18 +453,18 @@ class Checker:
                 d = next((d for d in here if within(p, d.outline)), None)
                 if d is None:
                     d = min(here, key=lambda d: to_line(p, [*d.outline, d.outline[0]]))
-                    past = to_line(p, [*d.outline, d.outline[0]]) + HALF_GAUGE
+                    past = to_line(p, [*d.outline, d.outline[0]]) + self.half_gauge
                     note(("benchwork", d.name, None), r, past, p, -past, 0)
                     continue
-                f, b = to_line(p, d.fascia), to_line(p, d.backdrop) - HALF_GAUGE
-                if f - HALF_GAUGE < front - EPS:
-                    note(("fascia", d.name, None), r, -f, p, f - HALF_GAUGE, front)
+                f, b = to_line(p, d.fascia), to_line(p, d.backdrop) - self.half_gauge
+                if f - self.half_gauge < front - EPS:
+                    note(("fascia", d.name, None), r, -f, p, f - self.half_gauge, front)
                 if b < back - EPS:
                     note(("backdrop", d.name, None), r, -b, p, b, back)
                 limit = self.reach_limit(z)
-                if f + HALF_GAUGE > limit + EPS:
-                    note(("reach", d.name, d.spot(p)), r, f + HALF_GAUGE - limit, p,
-                         f + HALF_GAUGE, round(limit, 2))
+                if f + self.half_gauge > limit + EPS:
+                    note(("reach", d.name, d.spot(p)), r, f + self.half_gauge - limit, p,
+                         f + self.half_gauge, round(limit, 2))
         for (rule, deck, spot), hits in found.items():
             for run in self._grouped([(h[0], h[1]) for h in hits.values()]):
                 r = max(run, key=lambda x: x[1])[0]
@@ -498,8 +535,8 @@ def stock_fault(layout: Layout, a: tuple[int, int], b: tuple[int, int]) -> dict:
     return _fault("cut piece", f"needs a cut piece, {cut:.2f} in", [a[0], b[0]], at, cut, 0)
 
 
-def check(layout: Layout, rules: dict | str = "cmt") -> dict:
-    return Checker(layout, load_rules(rules) if isinstance(rules, str) else rules).run()
+def check(layout: Layout, rules: dict | str = "") -> dict:
+    return Checker(layout, rules_for(layout, rules) if isinstance(rules, str) else rules).run()
 
 
 def profile(layout: Layout, start: int, end: int, goal: int) -> dict:

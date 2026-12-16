@@ -1,25 +1,29 @@
-"""MCP server (stdio) for reading, building, checking and drawing XTrackCAD plans.
+"""MCP server for reading, building, checking and drawing XTrackCAD plans.
 
-One layout is open at a time, in memory. Only save_layout writes to disk, and only inside
-the layouts folder: XTCMCP_DIR, or ~/xtrackcad-layouts.
+Each session has one layout open at a time, in memory. Only save_layout writes to disk, and
+only inside the layouts folder: XTCMCP_DIR, or ~/xtrackcad-layouts.
 """
 from __future__ import annotations
 
+import argparse
 import functools
+import inspect
 import os
 import sys
 import tempfile
+import threading
+from contextvars import ContextVar
 from pathlib import Path
 
 from mcp.server import MCPServer
-from mcp.server.mcpserver import Image
+from mcp.server.mcpserver import Context, Image
 from mcp.server.mcpserver.exceptions import ToolError
 
 from . import benchwork, checks, easements, stock
 from .driver import XTrackCAD, library_contents, missing_programs
 from .layout import ROLES, Layout, LayoutError, load_library
-from .library import (NO_LIBRARY, ON30_NAME, LibraryError, installed_files, on30_path,
-                      setup_library)
+from .library import (HO_NAMES, N_NAMES, NO_LIBRARY, ON30_NAME, LibraryError, installed_files,
+                      on30_path, setup_library)
 from .render import render as draw
 from .xtcfile import XtcFile
 
@@ -41,8 +45,29 @@ mcp = MCPServer("xtrackcad", instructions=INSTRUCTIONS)
 
 
 class State:
-    layout: Layout | None = None
-    libraries: list[Path] = []
+    """What one session has open."""
+
+    def __init__(self):
+        self.layout: Layout | None = None
+        self.libraries: list[Path] = []
+        self.lock = threading.Lock()        # one tool call at a time
+
+
+LOCAL = State()                             # stdio has one client, so one state
+OVER_HTTP = False
+_state: ContextVar[State] = ContextVar("state")
+_saving = threading.Lock()
+_xtrackcad = threading.Lock()               # run one XTrackCAD at a time
+
+
+def state_of(ctx: Context) -> State:
+    """The caller's own state. Over HTTP it lives and dies with the caller's session."""
+    if not OVER_HTTP:
+        return LOCAL
+    connection = ctx.request_context.session._connection
+    if connection.session_id is None:
+        raise LayoutError("this server needs a client that keeps an MCP session")
+    return connection.state.setdefault("xtcmcp", State())
 
 
 def home() -> Path:
@@ -66,6 +91,15 @@ def shared(kind: str) -> Path:
     return (folder / kind).resolve()
 
 
+def default_library(scale: str) -> str | None:
+    """The E-Z Track library for a scale, if it is there."""
+    if scale == "On30":
+        return DEFAULT_LIBRARY if on30_path().is_file() else None
+    names = {"HO": HO_NAMES, "N": N_NAMES}.get(scale, ())
+    here = library_names()
+    return next((n for n in (Path(x).stem for x in names) if n in here), None)
+
+
 def library_path(name: str) -> Path:
     if name == DEFAULT_LIBRARY:
         if not on30_path().is_file():
@@ -84,28 +118,41 @@ def library_names() -> list[str]:
                                if folder else [])]
 
 
-def use_libraries(names) -> list:
-    if not names and not on30_path().is_file():
-        State.libraries = []
-        return []
-    State.libraries = [library_path(n) for n in (names or [DEFAULT_LIBRARY])]
-    return [p for lib in State.libraries for p in load_library(lib)]
+def no_parts(scale: str) -> str:
+    return NO_LIBRARY if scale == "On30" else (
+        f"no {scale} parts library is in use; list_parts shows the names, and new_layout and "
+        "open_layout take them in `libraries`")
+
+
+def use_libraries(names, scale: str) -> list:
+    names = names or [n for n in [default_library(scale)] if n]
+    _state.get().libraries = [library_path(n) for n in names]
+    return [p for lib in _state.get().libraries for p in load_library(lib)]
 
 
 def current() -> Layout:
-    if State.layout is None:
+    if _state.get().layout is None:
         raise LayoutError("no layout is open; use new_layout or open_layout")
-    return State.layout
+    return _state.get().layout
 
 
 def tool(fn):
     """Register a tool. ToolError is the only kind whose message reaches the client."""
     @functools.wraps(fn)
-    def wrapped(*args, **kwargs):
+    def wrapped(ctx, **kwargs):
         try:
-            return fn(*args, **kwargs)
+            state = state_of(ctx)
+            with state.lock:
+                _state.set(state)
+                return fn(**kwargs)
         except (LayoutError, ValueError, FileNotFoundError, RuntimeError) as e:
             raise ToolError(str(e)) from None
+    # The client does not see ctx; the MCP library fills it in.
+    sig = inspect.signature(fn)
+    ctx = inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)
+    del wrapped.__wrapped__
+    wrapped.__signature__ = sig.replace(parameters=[*sig.parameters.values(), ctx])
+    wrapped.__annotations__ = {**fn.__annotations__, "ctx": Context}
     return mcp.tool(structured_output=False)(wrapped)
 
 
@@ -118,18 +165,21 @@ def in_xtrackcad(job, dpi: float = 10):
     with tempfile.TemporaryDirectory(prefix="xtcmcp-") as d:
         path = Path(d) / "layout.xtc"
         path.write_bytes(current().doc.dump())
-        with XTrackCAD(path, State.libraries, current().scale, dpi=dpi) as app:
+        with _xtrackcad, XTrackCAD(path, _state.get().libraries, current().scale, dpi=dpi) as app:
             return job(app, Path(d))
 
 
 @tool
-def list_parts(search: str = "", library: str = DEFAULT_LIBRARY) -> dict:
+def list_parts(search: str = "", library: str = "") -> dict:
     """List the parts in a library, optionally only those containing the search words.
 
-    The default library is Bachmann E-Z Track for On30. `other_libraries` names the ones that
-    come with XTrackCAD, such as Atlas. Each part's endpoints are given with the part lying at
+    Without `library` it uses the open layout's, or Bachmann E-Z Track for On30 if none is open.
+    `other_libraries` names the rest, such as Atlas, and Kato for N. Each part's endpoints are given with the part lying at
     0,0 and pointing east.
     """
+    if not library:
+        used = _state.get().libraries if _state.get().layout else []
+        library = DEFAULT_LIBRARY if not used or used[0] == on30_path() else used[0].stem
     others = [n for n in library_names() if n != library]
     if library == DEFAULT_LIBRARY and not on30_path().is_file():
         return {"library": library, "count": 0, "parts": [], "note": NO_LIBRARY,
@@ -137,7 +187,7 @@ def list_parts(search: str = "", library: str = DEFAULT_LIBRARY) -> dict:
     words = search.lower().split()
     found = [{"part": p.description, "number": p.number, "maker": p.maker, "section": p.section,
               "endpoints": [[round(e.pos[0], 3), round(e.pos[1], 3), round(e.angle, 3)]
-                            for e in p.ends]}
+                            for e in p.ends], **({"warning": p.doubt} if p.doubt else {})}
              for p in load_library(library_path(library))
              if all(w in f"{p.title} {p.section}".lower() for w in words)]
     return {"library": library_contents(library_path(library)), "count": len(found),
@@ -147,8 +197,12 @@ def list_parts(search: str = "", library: str = DEFAULT_LIBRARY) -> dict:
 @tool
 def new_layout(title: str, width: float, height: float, scale: str = "On30",
                libraries: list[str] | None = None) -> dict:
-    """Start an empty layout in a room width x height inches, replacing the open one."""
-    State.layout = Layout.new(title, width, height, use_libraries(libraries), scale)
+    """Start an empty layout in a room width x height inches, replacing the open one.
+
+    scale is XTrackCAD's name for it: On30, HO or N have an E-Z Track library and a rule set
+    that are used by default. For other track, give `libraries` names from list_parts.
+    """
+    _state.get().layout = Layout.new(title, width, height, use_libraries(libraries, scale), scale)
     return describe_current()
 
 
@@ -168,16 +222,17 @@ def open_layout(name: str, example: bool = False, libraries: list[str] | None = 
         path = inside(name)
     if not path.is_file():
         raise LayoutError(f"no layout called {name!r}")
-    parts = use_libraries(libraries)
-    layout = Layout(XtcFile.read(path), parts)
+    doc = XtcFile.read(path)
+    parts = use_libraries(libraries, doc.value("SCALE"))
+    layout = Layout(doc, parts)
     old = layout.version < 12
     converted = old and not missing_programs()
     if converted:
         with tempfile.TemporaryDirectory(prefix="xtcmcp-") as d:
-            with XTrackCAD(path, State.libraries, layout.scale) as app:
+            with _xtrackcad, XTrackCAD(path, _state.get().libraries, layout.scale) as app:
                 app.resave(Path(d) / "new.xtc")
             layout = Layout(XtcFile.read(Path(d) / "new.xtc"), parts)
-    State.layout = layout
+    _state.get().layout = layout
     return {"converted_from_older_format": converted, "read_only": old and not converted,
             **describe_current()}
 
@@ -186,13 +241,14 @@ def open_layout(name: str, example: bool = False, libraries: list[str] | None = 
 def save_layout(name: str, overwrite: bool = False) -> dict:
     """Write the open layout to the layouts folder as NAME.xtc."""
     path = inside(name if name.lower().endswith(".xtc") else f"{name}.xtc")
-    if path.exists() and not overwrite:
-        raise LayoutError(f"{path.name} already exists; pass overwrite=true to replace it")
-    path.parent.mkdir(parents=True, exist_ok=True)
     data = current().doc.dump()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_bytes(data)
-    tmp.replace(path)
+    with _saving:
+        if path.exists() and not overwrite:
+            raise LayoutError(f"{path.name} already exists; pass overwrite=true to replace it")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
     return {"saved": str(path), "bytes": len(data)}
 
 
@@ -207,7 +263,7 @@ def add_part(part: str, role: str = "main", leg: int = 1, join_track: int | None
     attach a curve by its other end (leg=2).
     """
     if not current().parts:
-        raise LayoutError(NO_LIBRARY)
+        raise LayoutError(no_parts(current().scale))
     return after(current().add_part(part, leg, role, join_track, join_endpoint, x, y, angle))
 
 
@@ -227,7 +283,7 @@ def add_cut_track(length: float, radius: float | None = None, direction: str = "
 
 @tool
 def close_gap(from_track: int, from_endpoint: int, to_track: int, to_endpoint: int,
-              role: str = "main", turnouts: bool = False, rules: str = "cmt",
+              role: str = "main", turnouts: bool = False, rules: str = "",
               add: bool = True) -> dict:
     """Join two open endpoints using stock pieces only: straights and curves, within 0.01 in.
 
@@ -237,7 +293,7 @@ def close_gap(from_track: int, from_endpoint: int, to_track: int, to_endpoint: i
     as "needs a cut piece, 0.55 in": move one side by a stock length and try again.
     """
     return after(stock.close_gap(current(), (from_track, from_endpoint), (to_track, to_endpoint),
-                                 role, checks.load_rules(rules), turnouts, add))
+                                 role, optional_rules(rules), turnouts, add))
 
 
 @tool
@@ -256,17 +312,20 @@ def set_elevation(track: int, endpoint: int, height: float | None = None) -> dic
 
 
 @tool
-def ease_grades(length: float = 12, rules: str = "cmt") -> dict:
+def ease_grades(length: float | None = None, rules: str = "") -> dict:
     """Mark a vertical easement, a smooth curve from one grade to the next, at every change of grade.
 
     Set all the heights first, then call this; call it again after changing them. Each easement
     is centered on the joint where the grade changes, so it needs half its length free on each
     side. no_room says what is in the way: a turnout, level track such as a spur or gate, or the
-    next easement. Move the change of grade away from it and call this again.
+    next easement. Move the change of grade away from it and call this again. length is in inches;
+    without it, the rules' own is used.
     """
+    limits = checks.rules_for(current(), rules)
+    length = limits["vertical_easement_in"] if length is None else length
     if not 0 < length <= 120:
         raise LayoutError("length is in inches and must be above 0")
-    return {"easements": easements.mark(current(), checks.load_rules(rules), length)}
+    return {"easements": easements.mark(current(), limits, length)}
 
 
 @tool
@@ -275,7 +334,7 @@ def set_deck_thickness(track: int, thickness: float | None = None) -> dict:
 
     Give the upper track at a crossing, and the inches from its railhead to the underside of
     what carries it. Leave thickness out to go back to the rules' figure, which is for a whole
-    deck with its framing (5 in for `cmt`).
+    deck with its framing in `cmt` (5 in), and for a plain roadbed in the HO and N sets (1 in).
     """
     return after(current().set_deck(track, thickness))
 
@@ -306,6 +365,11 @@ def mark_access(deck: str, x: float, y: float, width: float, depth: float,
     return {"benchwork": describe_decks()}
 
 
+def optional_rules(name: str) -> dict | None:
+    """The named rules, or the ones for the layout's scale, or None if it has none."""
+    return checks.rules_for(current(), name) if name or checks.default_rules(current().scale) else None
+
+
 def describe_decks() -> list[dict]:
     return [{"deck": d.name, "railhead": [d.low, d.high], "fascia": d.fascia,
              "backdrop": d.backdrop,
@@ -329,9 +393,9 @@ def describe_current() -> dict:
                                       "height": round(z[t.id, i], 3)}
                                      for i, e in enumerate(t.ends)]})
     box = lay.bounds()
-    note = {} if lay.parts else {"note": NO_LIBRARY}
+    note = {} if lay.parts else {"note": no_parts(lay.scale)}
     return {**note, "title": lay.doc.value("TITLE1"), "scale": lay.scale, "room": lay.room,
-            "libraries": [library_contents(p) for p in State.libraries],
+            "libraries": [library_contents(p) for p in _state.get().libraries],
             "track_count": len(tracks), "length_by_role": length,
             "track_area": [round(v, 3) for v in box] if box else None,
             "benchwork": describe_decks(),
@@ -345,8 +409,12 @@ def describe() -> dict:
 
 
 @tool
-def check_layout(rules: str = "cmt") -> dict:
-    """Check the open layout against a rule set. `cmt` is the Chilkoot Mining & Timber.
+def check_layout(rules: str = "") -> dict:
+    """Check the open layout against a rule set.
+
+    Without `rules` it uses the one for the layout's scale: `cmt` for On30 (the Chilkoot Mining
+    & Timber, an example), `ho-default` or `n-default`. The last two are starting points: tell
+    the user to check them against their own equipment.
 
     Fascia, backdrop and reach are checked once set_benchwork has drawn the decks.
     """
@@ -367,10 +435,10 @@ def profile(start_track: int, start_endpoint: int, to_track: int) -> dict:
 
 @tool
 def render(dpi: float = 10, labels: bool = False, show_faults: bool = True,
-           rules: str = "cmt", format: str = "png"):
+           rules: str = "", format: str = "png"):
     """Draw the open layout. Faults are red and circled; labels=true adds track numbers."""
     lay = current()
-    faults = checks.check(lay, rules)["faults"] if show_faults else []
+    faults = checks.check(lay, r)["faults"] if show_faults and (r := optional_rules(rules)) else []
     data = draw(lay, faults, dpi, format, labels)
     return data.decode("utf-8") if format == "svg" else Image(data=data, format="png")
 
@@ -390,22 +458,52 @@ def xtrackcad_screenshot(dpi: float = 10):
     return Image(data=in_xtrackcad(job, dpi), format="png")
 
 
-def main():
-    args = sys.argv[1:]
-    if args == ["setup-library"]:
-        try:
-            path, written = setup_library()
-        except (LibraryError, OSError) as e:
+def make_library(quiet=False):
+    try:
+        path, written = setup_library()
+    except (LibraryError, OSError) as e:
+        if not quiet:
             sys.exit(f"setup-library: {e}")
+        print(f"xtrackcad-mcp: {e}", file=sys.stderr)
+        return
+    if not quiet:
         print(f"made {path}" if written else f"{path} is up to date; nothing to change")
         print("To use it in XTrackCAD yourself: File > Parameter Files > Browse.")
-    elif args:
-        sys.exit("usage: xtrackcad-mcp [setup-library]")
-    else:
-        if missing_programs():
-            print("xtrackcad-mcp: not found: " + ", ".join(missing_programs())
-                  + "; xtrackcad_screenshot is unavailable", file=sys.stderr)
-        mcp.run("stdio")
+
+
+def main(argv: list[str] | None = None):
+    global OVER_HTTP
+    p = argparse.ArgumentParser(prog="xtrackcad-mcp", description="With no options, serves one "
+                                "client on stdio.")
+    p.add_argument("command", nargs="?", choices=["setup-library", "make-token"],
+                   help="make the On30 parts library, or a token for --http, and stop")
+    p.add_argument("--http", action="store_true",
+                   help="serve over HTTP, on this computer only; needs a token")
+    p.add_argument("--port", type=int, help="port for --http (8000)")
+    p.add_argument("--public-host", metavar="NAME",
+                   help="name of the HTTPS site that passes requests on to --http")
+    a = p.parse_args(argv)
+    if a.command and (a.http or a.port or a.public_host):
+        p.error(f"{a.command} takes no options")
+    if not a.http and (a.port is not None or a.public_host):
+        p.error("--port and --public-host go with --http")
+    if a.command == "setup-library":
+        return make_library()
+    if a.http or a.command:
+        from . import http
+        try:
+            if a.command:
+                print(f"made a token in {http.make_token()}; keep that file private")
+                return None
+            OVER_HTTP = True
+            return http.serve(mcp, 8000 if a.port is None else a.port, a.public_host)
+        except (http.TokenError, OSError) as e:
+            sys.exit(f"xtrackcad-mcp: {e}")
+    if missing_programs():
+        print("xtrackcad-mcp: not found: " + ", ".join(missing_programs())
+              + "; xtrackcad_screenshot is unavailable", file=sys.stderr)
+    mcp.run("stdio")
+    return None
 
 
 if __name__ == "__main__":

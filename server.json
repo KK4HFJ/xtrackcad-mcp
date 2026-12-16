@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.KK4HFJ/xtrackcad-mcp",
+  "title": "XTrackCAD",
+  "description": "Build, check and draw XTrackCAD model railroad plans in On30, HO and N",
+  "repository": { "url": "https://github.com/KK4HFJ/xtrackcad-mcp", "source": "github" },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "xtrackcad-mcp",
+      "version": "0.1.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "XTRKCAD_PATH",
+          "description": "The XTrackCAD program or its folder, if it is not on the PATH",
+          "format": "string",
+          "isRequired": false
+        },
+        {
+          "name": "XTCMCP_DIR",
+          "description": "Folder for plans; ~/xtrackcad-layouts if not set",
+          "format": "string",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

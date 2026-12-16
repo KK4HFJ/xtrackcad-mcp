@@ -1,11 +1,13 @@
 # xtrackcad-mcp
 
+<!-- mcp-name: io.github.KK4HFJ/xtrackcad-mcp -->
+
 An [MCP](https://modelcontextprotocol.io) server that lets an AI read, build, check and draw
 [XTrackCAD](https://sourceforge.net/projects/xtrkcad-fork/) model railroad plans.
 
 Ask for "a run-around with #5 turnouts and an engine house spur" and the AI can place real track
 parts, join them end to end, check the result against your railroad's standards, and have
-XTrackCAD itself open the plan and export a picture.
+XTrackCAD itself open the plan and export a picture. It works in On30, HO and N.
 
 ![Chilkoot Junction, drawn by this server](https://raw.githubusercontent.com/KK4HFJ/xtrackcad-mcp/main/docs/junction-render.png)
 
@@ -28,40 +30,166 @@ On Debian, Ubuntu or Pi OS, this installs all of it:
 sudo apt install xtrkcad libcairo2 xvfb xdotool scrot
 ```
 
-It was built and tested on a Raspberry Pi 5 with Debian 13 and XTrackCAD 5.3.0. It has not been
-tested on Windows or Mac.
+It was built and tested on a Raspberry Pi 5 with Debian 13 and XTrackCAD 5.3.0. On Windows 11
+the desktop extension has been built and run by itself, with parts files copied from the Pi, but not
+yet with a Windows XTrackCAD or inside the Claude app. Mac is untested.
 
 XTrackCAD is looked for on the PATH, or where `XTRKCAD_PATH` points. Once the parts library below
 has been made, every tool except `xtrackcad_screenshot` works without it.
 
 ## Install
 
+Want your own AI to help? Point it at
+[AGENTS.md](https://github.com/KK4HFJ/xtrackcad-mcp/blob/main/AGENTS.md) and say "help me install this".
+
 ```
-git clone https://github.com/KK4HFJ/xtrackcad-mcp
+mkdir xtrackcad-mcp
 cd xtrackcad-mcp
 python3 -m venv .venv
-.venv/bin/pip install -e .
+.venv/bin/pip install xtrackcad-mcp
 .venv/bin/xtrackcad-mcp setup-library
 ```
+
+On Windows, use `python` for `python3` and `.venv\Scripts\` for `.venv/bin/`.
+
+HO and N need no setup: XTrackCAD's own libraries are used. `setup-library` is for On30, and for checking
+that XTrackCAD is found.
 
 `setup-library` copies the HO E-Z Track library from your XTrackCAD installation to your own
 parameter folder (`~/.xtrkcad/params`, or `%APPDATA%\XTrackCAD\params` on Windows) as
 `BachmannEZ-On30.xtp`, with its scale changed to On30. Running it again changes nothing. To use
 that library in XTrackCAD yourself, choose File > Parameter Files > Browse.
 
-Add it to Claude Code on the same machine:
-
-```
-claude mcp add xtrackcad -- /path/to/xtrackcad-mcp/.venv/bin/xtrackcad-mcp
-```
-
-Or from another computer, over SSH with a key:
-
-```
-claude mcp add xtrackcad -- ssh -T user@your-pi /path/to/xtrackcad-mcp/.venv/bin/xtrackcad-mcp
-```
-
 Layouts are saved in `~/xtrackcad-layouts`. Set `XTCMCP_DIR` to use another folder.
+
+## Choosing a scale
+
+Say which scale you model in, and the matching track library and rules are used.
+
+| Scale | Track library | Rules | Try asking |
+| --- | --- | --- | --- |
+| On30 | Bachmann E-Z Track, made by `setup-library` | `cmt` | "Start an On30 plan for a 12 x 8 ft room with a run-around and a mine spur." |
+| HO | Bachmann E-Z Track | `ho-default` | "Build an HO 4x8 oval with 22 in curves and a passing siding, then check it." |
+| N | Bachmann E-Z Track | `n-default` | "Build an N scale oval in Kato Unitrack on a 60 x 30 in table and show me a picture." |
+
+`ho-default` and `n-default` are starting points, not standards. Check them against your own
+locomotives, cars and track before you build. Each file in
+[`src/xtcmcp/rules`](https://github.com/KK4HFJ/xtrackcad-mcp/tree/main/src/xtcmcp/rules) says where its values come from. `cmt` is one
+railroad's own rules, as an example.
+
+XTrackCAD has libraries for other scales. The tools work with them, but there are no rules to check them
+against until you [write your own](#rules).
+
+For a finished plan to look at, see the
+[Chilkoot Mining & Timber](https://github.com/KK4HFJ/xtrackcad-mcp/blob/main/examples/chilkoot/README.md).
+
+## Connecting to Claude
+
+Pick the one that matches where Claude and the server run.
+
+### Claude Code, on the same computer
+
+1. Install the server as above.
+2. Run this with the full path:
+
+   ```
+   claude mcp add --scope user xtrackcad -- /path/to/xtrackcad-mcp/.venv/bin/xtrackcad-mcp
+   ```
+
+   On Windows the program is `.venv\Scripts\xtrackcad-mcp.exe`.
+3. Start Claude Code and run `/mcp`. `xtrackcad` should be connected.
+
+### Claude desktop app, on the same computer
+
+On Windows, as an extension:
+
+1. Install XTrackCAD.
+2. Download the `.mcpb` file from the
+   [latest release](https://github.com/KK4HFJ/xtrackcad-mcp/releases/latest).
+3. Open that file with the Claude desktop app and choose Install.
+4. Choose the folder XTrackCAD is installed in. The extension makes the On30 library from it.
+
+By hand, on any system:
+
+1. Install the server as above.
+2. In the app, open Settings > Developer > Edit Config, and add:
+
+   ```json
+   {
+     "mcpServers": {
+       "xtrackcad": {
+         "command": "/path/to/xtrackcad-mcp/.venv/bin/xtrackcad-mcp",
+         "env": { "XTRKCAD_PATH": "/path/to/XTrackCAD" }
+       }
+     }
+   }
+   ```
+
+   Keep any servers already listed. Leave `env` out if `setup-library` found XTrackCAD without it. In
+   a Windows path, write each backslash twice.
+3. Quit the app and start it again.
+
+### Server on a Raspberry Pi or another computer, over SSH
+
+Claude starts the server through `ssh`, and everything goes over that connection. No port is opened.
+
+1. On the Pi, install the server as above. XTrackCAD, Xvfb and xdotool are needed there, not on
+   Claude's computer. Plans are saved there too.
+2. On Claude's computer, set up login with a key: `ssh-keygen -t ed25519`, then
+   `ssh-copy-id user@your-pi`. (Windows has no `ssh-copy-id`: add the line in your `.pub` file to
+   `~/.ssh/authorized_keys` on the Pi.)
+3. Check it. This must print `ok` without asking for anything:
+
+   ```
+   ssh -T -o BatchMode=yes user@your-pi echo ok
+   ```
+4. For Claude Code:
+
+   ```
+   claude mcp add --scope user xtrackcad -- ssh -T -o BatchMode=yes user@your-pi /path/to/xtrackcad-mcp/.venv/bin/xtrackcad-mcp
+   ```
+
+   For the desktop app, edit the config as above with `"command": "ssh"` and
+   `"args": ["-T", "-o", "BatchMode=yes", "user@your-pi", "/path/to/xtrackcad-mcp/.venv/bin/xtrackcad-mcp"]`.
+
+### claude.ai, web and mobile
+
+claude.ai connects from Anthropic's computers, not from yours, so the server must be on the public
+internet, over HTTPS on port 443. An address with another port, such as `:8443`, is not accepted. If you
+can use one of the ways above instead, do: they put nothing on the internet.
+
+1. On the server's computer, make a token. It goes in `.env` in the current folder; keep that private.
+
+   ```
+   .venv/bin/xtrackcad-mcp make-token
+   ```
+2. Start the server from the same folder, with the name the public will use:
+
+   ```
+   .venv/bin/xtrackcad-mcp --http --port 8000 --public-host plans.example.com
+   ```
+
+   It listens on that computer only, at `http://127.0.0.1:8000/mcp`.
+3. Run a web server that does HTTPS, such as Caddy or nginx, on the same computer. Have it pass
+   `https://plans.example.com` on to `http://127.0.0.1:8000`, with the Host header unchanged.
+4. In Claude, open Customize > Connectors and add a custom connector with the address
+   `https://plans.example.com/mcp`. For the sign-in method choose API key, sent as
+   "Authorization: Bearer", and enter the token from `.env`.
+
+Anthropic's [guide to custom connectors](https://support.claude.com/en/articles/11175166) has the
+details, including the addresses Claude connects from, so that you can block all others. Anthropic's
+[MCP tunnels](https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/overview) reach servers on
+a private network, but they are a research preview for the Claude API, and don't work for claude.ai
+connectors.
+
+About the HTTP server:
+
+- Every request needs the token, and the server won't start without one. The token is one key to
+  everything: whoever has it can open and replace any plan in the layouts folder.
+- Each session has its own open layout, which other sessions can't see. Saved plans are in one folder,
+  shared by everyone with the token.
+- An unused session ends after 4 hours, and what it had not saved is lost.
+- To change the token, delete its line from `.env`, run `make-token` and restart the server.
 
 ## Tools
 
@@ -76,6 +204,8 @@ Layouts are saved in `~/xtrackcad-layouts`. Set `XTCMCP_DIR` to use another fold
 | `describe` | Every track, joint, height and open endpoint |
 | `check_layout` | Check the plan against a rule set |
 | `set_deck_thickness` | Set how thick the bridge is at one crossing |
+| `set_benchwork`, `mark_access` | Draw the decks' edges and access openings |
+| `ease_grades` | Mark a vertical easement at each change of grade |
 | `parts_list` | Count the parts, with cut pieces listed separately |
 | `profile` | Heights and grades along a run |
 | `render` | Draw the plan as PNG or SVG, with faults in red |
@@ -85,30 +215,42 @@ Lengths are inches. Angles are degrees clockwise from north, as in XTrackCAD.
 
 ## Parts libraries
 
-The default is Bachmann E-Z Track for On30, made by `setup-library`. On30 uses the same track gauge
-as HO. Any library that comes with XTrackCAD, such as Atlas, works too: pass its name in
-`libraries` when you start a layout.
+Each scale above has a default library. Any other that comes with XTrackCAD, such as Atlas or Kato, works
+too: pass its name in `libraries` when you start a layout. `list_parts` shows the names.
 
 ## Rules
 
-The included rule set, `cmt`, is for the Chilkoot Mining & Timber, an On30 railroad:
+| Rule | `cmt` (On30) | `ho-default` | `n-default` |
+| --- | --- | --- | --- |
+| Radius on main and climb, at least | 26 in | 22 in | 11 in |
+| Radius on spurs, sidings, run-arounds and loops, at least | 18 in | 18 in | 9.75 in |
+| Grade, with an allowance added on curves, at most | 3.5% | 3% | 3% |
+| Allowance on curves, in percent | 32 / radius | 32 / radius | 17.5 / radius |
+| Length to ease a change of grade over | 12 in | 12 in | 8 in |
+| Run-around length between fouling points, at least | 42 in | 30 in | 18 in |
+| Clearance from a railhead to the underside of what crosses above, at least | 4 in | 3.17 in | 1.73 in |
+| Thickness of what carries the upper track, if you don't set it | 5 in | 1 in | 1 in |
+| Centers of parallel straight tracks, at least | 3 in | 1.93 in | 1.05 in |
+| Near rail to the fascia (front edge of the deck), at least | 2 in | 1.5 in | 1 in |
+| Far rail to the backdrop, or to the wall where no deck is drawn, at least | 3 in | 1.5 in | 1 in |
+| Length allowed for one car | not set | 6 in | 3.5 in |
+| A piece that has to be cut | a fault | allowed | allowed |
 
-| Rule | Limit |
-| --- | --- |
-| Radius on main and climb | 26 in or more |
-| Radius on spurs, sidings, run-arounds and loops | 18 in or more |
-| Grade, plus 32 / radius on curves | 3.5% or less |
-| Change of grade | Eased over 12 in or more, clear of turnouts, level track and other easements |
-| Spurs, industry tracks, cassettes and gates | Level |
-| Run-around length between fouling points | 42 in or more |
-| Clearance under a crossing track, from the lower railhead to the underside of its deck | 4 in or more |
-| Centers of parallel straight tracks | 3 in or more |
-| Near rail to the fascia (front edge of the deck) | 2 in or more |
-| Far rail to the backdrop, or to the wall where no deck is drawn | 3 in or more |
-| Track and deck edges | Inside the room |
-| Reach, from the fascia to the far rail of the farthest track | 24 in at 36 in railhead, down to 18 in at 54 in |
-| Pieces | Stock only; a gap that needs a cut piece is a fault, with its length |
-| Open endpoints | Reported, unless cassette or bumper |
+HO and N clearance and track centers are from
+[NMRA RP-7.1](https://www.nmra.org/index-nmra-standards-and-recommended-practices), modern era. Tracks side
+by side on curves need more room than that, and this is not checked.
+
+These are the same in every set:
+
+- Spurs, industry tracks, cassettes and gates are level.
+- Easements stay clear of turnouts, level track and each other.
+- Track and deck edges are inside the room.
+- Reach, from the fascia to the far rail of the farthest track, is 24 in at a 36 in railhead, down to 18
+  in at 54 in. It depends on the person, not the trains.
+- Open endpoints are reported, unless cassette or bumper.
+
+Where a car length is set, `check_layout` also says about how many cars each siding, run-around, spur and
+industry track holds. That counts all its plain track, so leave some for clearance at the turnouts.
 
 A track's role comes from the name of its XTrackCAD layer: Main, Climb, Spur, Siding, Run-around,
 Loop, Industry, Cassette or Gate. Anything else counts as main.
@@ -122,8 +264,8 @@ are only checked where benchwork is drawn.
 layer "Vertical easement". Heights in the file still change grade at a joint, which is the middle of the
 easement, as on a surveyor's profile.
 
-To use your own standards, copy `src/xtcmcp/rules/cmt.json` to a new name in the same folder, edit
-it, and pass that name to `check_layout`.
+To use your own standards, copy the nearest file in `src/xtcmcp/rules` to a new name in the same folder, edit
+it, and pass that name to `check_layout`. The copy's `scales` and `gauge` should be your own.
 
 ## Limits
 
@@ -131,10 +273,12 @@ it, and pass that name to `check_layout`.
   `setup-library` redraws them. Where the diverging end sits comes from one owner's measurements.
   Check a real one before you buy or cut to a plan. The other turnouts are XTrackCAD's, unmeasured.
 - If you ran `setup-library` before this fix, run it again. Plans already saved keep the old, short #6 turnouts, so lay them out again.
-- A fouling point is where track centers are 3 in apart (`fouling_distance` in the rules).
-- An upper deck is taken as 5 in thick, from its railhead to the bottom of its benchwork, so
-  stacked decks need 9 in railhead to railhead (`deck_thickness_in` in the rules). For a bridge,
-  which is thinner, use `set_deck_thickness` on each upper piece that crosses. It is kept in that
+- XTrackCAD's N library names straight 44883 "15 in" but draws it 10 in long. `list_parts` warns about it,
+  and `close_gap` won't use it. Measure one.
+- A fouling point is where track centers are as close as `fouling_distance` in the rules: 3 in for `cmt`.
+- `cmt` takes an upper deck as 5 in thick, from its railhead to the bottom of its benchwork, so stacked
+  decks need 9 in railhead to railhead. The HO and N sets allow 1 in, enough for a board and roadbed but
+  not for a framed deck (`deck_thickness_in` in the rules). Where the real thickness is different, use `set_deck_thickness` on each upper piece that crosses. It is kept in that
   track's layer name, such as "Main (deck 1.5 in)".
 - `close_gap` tries up to three pieces from each side with a straight run between them. A gap it
   can't close may still have a longer solution. Joints may be off by 0.01 in and 1 degree.
@@ -145,21 +289,34 @@ it, and pass that name to `check_layout`.
 - Turntables can't be added, so `list_parts` leaves them out.
 - Layouts saved in XTrackCAD's older formats are converted by XTrackCAD when opened. Without it
   they open read-only.
-- One layout is open at a time.
+- One layout is open at a time in each session.
 
 ## Tests
 
 ```
+git clone https://github.com/KK4HFJ/xtrackcad-mcp
+cd xtrackcad-mcp
+python3 -m venv .venv
 .venv/bin/pip install -e ".[test]"
 .venv/bin/pytest
 ```
 
-They make the On30 library, read and rewrite all of XTrackCAD's example layouts, build an oval and
-a junction, plant faults to be found, and compare this server's picture with XTrackCAD's. Tests that
+They make the On30 library, read and rewrite all of XTrackCAD's example layouts, build ovals in
+On30, HO and N and a junction, plant faults to be found, and compare this server's picture with XTrackCAD's. Tests that
 need XTrackCAD are skipped if it is not installed.
 
 ## License
 
-GPL-2.0-or-later. No XTrackCAD files are included. The library that `setup-library` makes is a
-modified copy of XTrackCAD's, and stays under XTrackCAD's license (GPL-2.0-or-later). Bachmann, E-Z
-Track and Atlas are trademarks of their owners, who have no part in this project.
+The bridge is under the [MIT License](https://github.com/KK4HFJ/xtrackcad-mcp/blob/main/LICENSE).
+
+XTrackCAD and its parameter files (parts libraries) are separate works under the GNU General Public
+License, version 2 or later (GPLv2). None of them ship with this repository. `setup-library` creates the
+On30 library on your own computer, from your own copy of XTrackCAD. That file is a modified copy of
+XTrackCAD's, so it stays under the GPL, and it says so at the top.
+
+`tests/mcpb-manifest-v0.4.schema.json` is an unchanged copy from
+[modelcontextprotocol/mcpb](https://github.com/modelcontextprotocol/mcpb), under that project's license
+(Apache-2.0, with older parts under MIT).
+
+Bachmann, E-Z Track, Kato, Unitrack and Atlas are trademarks of their owners, who have no part in this
+project.

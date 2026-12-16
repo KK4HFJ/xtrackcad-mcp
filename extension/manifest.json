@@ -1,0 +1,41 @@
+{
+  "manifest_version": "0.4",
+  "name": "xtrackcad-mcp",
+  "display_name": "XTrackCAD",
+  "version": "0.1.0",
+  "description": "Read, build, check and draw XTrackCAD model railroad plans",
+  "author": { "name": "KK4HFJ", "url": "https://github.com/KK4HFJ" },
+  "repository": { "type": "git", "url": "https://github.com/KK4HFJ/xtrackcad-mcp" },
+  "license": "MIT",
+  "server": {
+    "type": "uv",
+    "entry_point": "server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "server.py"],
+      "env": {
+        "XTRKCAD_PATH": "${user_config.xtrkcad_path}",
+        "XTCMCP_DIR": "${user_config.layouts}"
+      }
+    }
+  },
+  "user_config": {
+    "xtrkcad_path": {
+      "type": "directory",
+      "title": "XTrackCAD folder",
+      "description": "The folder XTrackCAD is installed in. Its track library is copied from there.",
+      "required": true
+    },
+    "layouts": {
+      "type": "directory",
+      "title": "Layouts folder",
+      "description": "Where plans are opened and saved",
+      "required": false,
+      "default": "${HOME}/xtrackcad-layouts"
+    }
+  },
+  "compatibility": {
+    "platforms": ["win32"],
+    "runtimes": { "python": ">=3.11" }
+  }
+}

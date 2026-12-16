@@ -14,6 +14,7 @@ from pathlib import Path
 
 ON30_NAME = "BachmannEZ-On30"
 HO_NAMES = ("BachmannEZ-HO.xtp", "HO-Bachmann EZ.xtp")      # 5.3 uses the second
+N_NAMES = ("BachmannEZ-N.xtp", "N-Bachmann EZ.xtp")
 NOT_INSTALLED = ("XTrackCAD not installed: it is not on the PATH, and XTRKCAD_PATH does not "
                  "point to it")
 NO_LIBRARY = ("the On30 E-Z Track library has not been made yet; run "

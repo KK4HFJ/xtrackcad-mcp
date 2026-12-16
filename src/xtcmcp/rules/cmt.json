@@ -1,5 +1,8 @@
 {
   "name": "Chilkoot Mining & Timber",
+  "note": "An example: one On30 railroad's own standards.",
+  "scales": ["On30"],
+  "gauge": 0.6496,
   "min_radius": {
     "main": 26, "climb": 26, "gate": 26,
     "spur": 18, "siding": 18, "runaround": 18, "loop": 18, "industry": 18, "cassette": 18
