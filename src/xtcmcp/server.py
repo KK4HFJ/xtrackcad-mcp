@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -15,13 +16,14 @@ from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 
 from . import checks
-from .driver import ON30_LIBRARY, XTrackCAD, library_contents
+from .driver import XTrackCAD, library_contents, missing_programs
 from .layout import ROLES, Layout, LayoutError, load_library
+from .library import (NO_LIBRARY, ON30_NAME, LibraryError, installed_files, on30_path,
+                      setup_library)
 from .render import render as draw
 from .xtcfile import XtcFile
 
-XTRKCAD = Path(os.environ.get("XTRKCADLIB", "/usr/share/xtrkcad"))
-DEFAULT_LIBRARY = "BachmannEZ-On30"
+DEFAULT_LIBRARY = ON30_NAME
 
 INSTRUCTIONS = f"""Build model railroad plans for XTrackCAD.
 
@@ -55,10 +57,20 @@ def inside(name: str) -> Path:
     return path
 
 
+def shared(kind: str) -> Path:
+    """XTrackCAD's own params or examples folder."""
+    folder = installed_files()
+    if not folder:
+        raise LayoutError(f"XTrackCAD's {kind} were not found; is it installed?")
+    return (folder / kind).resolve()
+
+
 def library_path(name: str) -> Path:
     if name == DEFAULT_LIBRARY:
-        return ON30_LIBRARY
-    folder = (XTRKCAD / "params").resolve()
+        if not on30_path().is_file():
+            raise LayoutError(NO_LIBRARY)
+        return on30_path()
+    folder = shared("params")
     path = (folder / f"{name}.xtp").resolve()
     if path.parent != folder or not path.is_file():
         raise LayoutError(f"no parts library {name!r}; list_parts shows the names")
@@ -66,10 +78,15 @@ def library_path(name: str) -> Path:
 
 
 def library_names() -> list[str]:
-    return [DEFAULT_LIBRARY, *sorted(p.stem for p in (XTRKCAD / "params").glob("*.xtp"))]
+    folder = installed_files()
+    return [DEFAULT_LIBRARY, *(sorted(p.stem for p in (folder / "params").glob("*.xtp"))
+                               if folder else [])]
 
 
 def use_libraries(names) -> list:
+    if not names and not on30_path().is_file():
+        State.libraries = []
+        return []
     State.libraries = [library_path(n) for n in (names or [DEFAULT_LIBRARY])]
     return [p for lib in State.libraries for p in load_library(lib)]
 
@@ -100,7 +117,7 @@ def in_xtrackcad(job):
     with tempfile.TemporaryDirectory(prefix="xtcmcp-") as d:
         path = Path(d) / "layout.xtc"
         path.write_bytes(current().doc.dump())
-        with XTrackCAD(path, State.libraries or (ON30_LIBRARY,), current().scale) as app:
+        with XTrackCAD(path, State.libraries, current().scale) as app:
             return job(app, Path(d))
 
 
@@ -112,6 +129,10 @@ def list_parts(search: str = "", library: str = DEFAULT_LIBRARY) -> dict:
     come with XTrackCAD, such as Atlas. Each part's endpoints are given with the part lying at
     0,0 and pointing east.
     """
+    others = [n for n in library_names() if n != library]
+    if library == DEFAULT_LIBRARY and not on30_path().is_file():
+        return {"library": library, "count": 0, "parts": [], "note": NO_LIBRARY,
+                "other_libraries": others}
     words = search.lower().split()
     found = [{"part": p.description, "number": p.number, "maker": p.maker, "section": p.section,
               "endpoints": [[round(e.pos[0], 3), round(e.pos[1], 3), round(e.angle, 3)]
@@ -119,7 +140,7 @@ def list_parts(search: str = "", library: str = DEFAULT_LIBRARY) -> dict:
              for p in load_library(library_path(library))
              if all(w in f"{p.title} {p.section}".lower() for w in words)]
     return {"library": library_contents(library_path(library)), "count": len(found),
-            "parts": found, "other_libraries": [n for n in library_names() if n != library]}
+            "parts": found, "other_libraries": others}
 
 
 @tool
@@ -134,10 +155,11 @@ def new_layout(title: str, width: float, height: float, scale: str = "On30",
 def open_layout(name: str, example: bool = False, libraries: list[str] | None = None) -> dict:
     """Open a saved layout, or with example=true one of XTrackCAD's own examples.
 
-    Files in an older format are first converted by XTrackCAD itself, in memory.
+    Files in an older format are first converted by XTrackCAD itself, in memory. Without
+    XTrackCAD they open read-only: they can be checked and drawn but not changed.
     """
     if example:
-        folder = (XTRKCAD / "examples").resolve()
+        folder = shared("examples")
         path = (folder / (name if name.endswith(".xtc") else f"{name}.xtc")).resolve()
         if path.parent != folder:
             raise LayoutError("no such example")
@@ -147,14 +169,16 @@ def open_layout(name: str, example: bool = False, libraries: list[str] | None = 
         raise LayoutError(f"no layout called {name!r}")
     parts = use_libraries(libraries)
     layout = Layout(XtcFile.read(path), parts)
-    converted = layout.version < 12
+    old = layout.version < 12
+    converted = old and not missing_programs()
     if converted:
         with tempfile.TemporaryDirectory(prefix="xtcmcp-") as d:
             with XTrackCAD(path, State.libraries, layout.scale) as app:
                 app.resave(Path(d) / "new.xtc")
             layout = Layout(XtcFile.read(Path(d) / "new.xtc"), parts)
     State.layout = layout
-    return {"converted_from_older_format": converted, **describe_current()}
+    return {"converted_from_older_format": converted, "read_only": old and not converted,
+            **describe_current()}
 
 
 @tool
@@ -181,6 +205,8 @@ def add_part(part: str, role: str = "main", leg: int = 1, join_track: int | None
     place it freely. `leg` is the part's own endpoint that goes there. To curve the other way,
     attach a curve by its other end (leg=2).
     """
+    if not current().parts:
+        raise LayoutError(NO_LIBRARY)
     return after(current().add_part(part, leg, role, join_track, join_endpoint, x, y, angle))
 
 
@@ -227,7 +253,8 @@ def describe_current() -> dict:
                                       "height": round(z[t.id, i], 3)}
                                      for i, e in enumerate(t.ends)]})
     box = lay.bounds()
-    return {"title": lay.doc.value("TITLE1"), "scale": lay.scale, "room": lay.room,
+    note = {} if lay.parts else {"note": NO_LIBRARY}
+    return {**note, "title": lay.doc.value("TITLE1"), "scale": lay.scale, "room": lay.room,
             "libraries": [library_contents(p) for p in State.libraries],
             "track_count": len(tracks), "length_by_role": length,
             "track_area": [round(v, 3) for v in box] if box else None,
@@ -284,7 +311,21 @@ def xtrackcad_screenshot(dpi: float = 10):
 
 
 def main():
-    mcp.run("stdio")
+    args = sys.argv[1:]
+    if args == ["setup-library"]:
+        try:
+            path, written = setup_library()
+        except (LibraryError, OSError) as e:
+            sys.exit(f"setup-library: {e}")
+        print(f"made {path}" if written else f"{path} is up to date; nothing to change")
+        print("To use it in XTrackCAD yourself: File > Parameter Files > Browse.")
+    elif args:
+        sys.exit("usage: xtrackcad-mcp [setup-library]")
+    else:
+        if missing_programs():
+            print("xtrackcad-mcp: not found: " + ", ".join(missing_programs())
+                  + "; xtrackcad_screenshot is unavailable", file=sys.stderr)
+        mcp.run("stdio")
 
 
 if __name__ == "__main__":

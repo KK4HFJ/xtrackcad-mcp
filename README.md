@@ -15,16 +15,24 @@ The same file, opened and exported by XTrackCAD:
 
 ## What you need
 
-- Linux. It was built and tested on a Raspberry Pi 5 with Debian 13 and XTrackCAD 5.3.0.
-- Python 3.11 or newer.
-- XTrackCAD, plus the tools that run it with no screen:
+- Python 3.11 or newer, and the cairo graphics library (`libcairo2` on Debian, Ubuntu and Pi OS).
+- [XTrackCAD](https://sourceforge.net/projects/xtrkcad-fork/), which is not included here. On
+  Debian, Ubuntu and Pi OS it is the `xtrkcad` package; for Windows and Mac, use the installer
+  from SourceForge.
+- For `xtrackcad_screenshot` only: Linux with `xvfb`, `xdotool` and `scrot`, which run XTrackCAD
+  with no screen.
+
+On Debian, Ubuntu or Pi OS, this installs all of it:
 
 ```
-sudo apt install xtrkcad xvfb xdotool scrot
+sudo apt install xtrkcad libcairo2 xvfb xdotool scrot
 ```
 
-Without those programs you can still build, check and render plans with the Bachmann E-Z Track
-library. `xtrackcad_screenshot`, XTrackCAD's examples and its other parts libraries need them.
+It was built and tested on a Raspberry Pi 5 with Debian 13 and XTrackCAD 5.3.0. It has not been
+tested on Windows or Mac.
+
+XTrackCAD is looked for on the PATH, or where `XTRKCAD_PATH` points. Once the parts library below
+has been made, every tool except `xtrackcad_screenshot` works without it.
 
 ## Install
 
@@ -33,7 +41,13 @@ git clone https://github.com/KK4HFJ/xtrackcad-mcp
 cd xtrackcad-mcp
 python3 -m venv .venv
 .venv/bin/pip install -e .
+.venv/bin/xtrackcad-mcp setup-library
 ```
+
+`setup-library` copies the HO E-Z Track library from your XTrackCAD installation to your own
+parameter folder (`~/.xtrkcad/params`, or `%APPDATA%\XTrackCAD\params` on Windows) as
+`BachmannEZ-On30.xtp`, with its scale changed to On30. Running it again changes nothing. To use
+that library in XTrackCAD yourself, choose File > Parameter Files > Browse.
 
 Add it to Claude Code on the same machine:
 
@@ -69,9 +83,9 @@ Lengths are inches. Angles are degrees clockwise from north, as in XTrackCAD.
 
 ## Parts libraries
 
-The default is Bachmann E-Z Track for On30, a copy of the HO library that ships with XTrackCAD
-with the scale changed. On30 uses the same track gauge as HO. Any library that comes with
-XTrackCAD, such as Atlas, works too: pass its name in `libraries` when you start a layout.
+The default is Bachmann E-Z Track for On30, made by `setup-library`. On30 uses the same track gauge
+as HO. Any library that comes with XTrackCAD, such as Atlas, works too: pass its name in
+`libraries` when you start a layout.
 
 ## Rules
 
@@ -105,6 +119,9 @@ it, and pass that name to `check_layout`.
   checked. `check_layout` says when a plan has any.
 - Where track branches between two heights you have set, the heights in between can differ from
   XTrackCAD's. Set a height at each junction to avoid this. Unbranched runs match.
+- Turntables can't be added, so `list_parts` leaves them out.
+- Layouts saved in XTrackCAD's older formats are converted by XTrackCAD when opened. Without it
+  they open read-only.
 - One layout is open at a time.
 
 ## Tests
@@ -114,12 +131,12 @@ it, and pass that name to `check_layout`.
 .venv/bin/pytest
 ```
 
-They read and rewrite all of XTrackCAD's example layouts, build an oval and a junction, plant
-faults to be found, and compare this server's picture with XTrackCAD's. Tests that need XTrackCAD
-are skipped if it is not installed.
+They make the On30 library, read and rewrite all of XTrackCAD's example layouts, build an oval and
+a junction, plant faults to be found, and compare this server's picture with XTrackCAD's. Tests that
+need XTrackCAD are skipped if it is not installed.
 
 ## License
 
-GPL-2.0-or-later, the same as XTrackCAD. `BachmannEZ-On30.xtp` is a modified copy of XTrackCAD's
-`HO-Bachmann EZ.xtp`; its header says what was changed. Bachmann, E-Z Track and Atlas are
-trademarks of their owners, who have no part in this project.
+GPL-2.0-or-later. No XTrackCAD files are included. The library that `setup-library` makes is a
+modified copy of XTrackCAD's, and stays under XTrackCAD's license (GPL-2.0-or-later). Bachmann, E-Z
+Track and Atlas are trademarks of their owners, who have no part in this project.

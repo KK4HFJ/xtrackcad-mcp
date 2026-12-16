@@ -14,9 +14,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-PARAMS_DIR = Path(__file__).parent / "params"
-ON30_LIBRARY = PARAMS_DIR / "BachmannEZ-On30.xtp"
-NEEDED = ("Xvfb", "xdotool", "scrot", "xtrkcad")
+from .library import NOT_INSTALLED, on30_path, xtrackcad
+
+NEEDED = ("Xvfb", "xdotool", "scrot")
 
 
 class DriverError(RuntimeError):
@@ -34,7 +34,7 @@ class Window:
 
 
 def missing_programs() -> list[str]:
-    return [p for p in NEEDED if not shutil.which(p)]
+    return ([] if xtrackcad() else ["xtrkcad"]) + [p for p in NEEDED if not shutil.which(p)]
 
 
 def library_contents(path: Path) -> str:
@@ -47,10 +47,15 @@ def library_contents(path: Path) -> str:
 class XTrackCAD:
     """One XTrackCAD process working on a copy of a layout."""
 
-    def __init__(self, layout, libraries=(ON30_LIBRARY,), scale="On30", size=(1600, 1100)):
+    def __init__(self, layout, libraries=None, scale="On30", size=(1600, 1100)):
+        if not xtrackcad():
+            raise DriverError(NOT_INSTALLED)
         gone = missing_programs()
         if gone:
-            raise DriverError("not installed: " + ", ".join(gone))
+            raise DriverError(f"XTrackCAD is installed, but running it with no screen also needs "
+                              f"{', '.join(gone)}")
+        if libraries is None:
+            libraries = [on30_path()] if on30_path().is_file() else []
         self.source = Path(layout).resolve()
         self.libraries = [Path(p).resolve() for p in libraries]
         self.scale, self.size = scale, size
@@ -95,7 +100,7 @@ class XTrackCAD:
         self.env.pop("WAYLAND_DISPLAY", None)
         self.log = self.tmp / "app.log"
         with open(self.log, "wb") as log:
-            self.app = subprocess.Popen(["xtrkcad", str(self.layout)], env=self.env, cwd=self.tmp,
+            self.app = subprocess.Popen([xtrackcad(), str(self.layout)], env=self.env, cwd=self.tmp,
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         self.procs.append(self.app)
         self.main = self.wait_window(r" - XTrackCAD|^Error$", 60)

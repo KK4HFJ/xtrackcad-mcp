@@ -22,7 +22,7 @@ xtrackcad-mcp = "xtcmcp.server:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-xtcmcp = ["params/*.xtp", "rules/*.json"]
+xtcmcp = ["rules/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

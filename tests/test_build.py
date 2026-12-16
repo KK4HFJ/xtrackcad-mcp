@@ -4,12 +4,13 @@ import math
 import pytest
 
 from xtcmcp.checks import check, profile
-from xtcmcp.driver import ON30_LIBRARY, XTrackCAD, missing_programs
+from xtcmcp.driver import XTrackCAD, missing_programs
 from xtcmcp.geometry import dist
 from xtcmcp.layout import Layout, LayoutError, load_library
+from xtcmcp.library import on30_path
 from xtcmcp.xtcfile import XtcFile
 
-PARTS = load_library(ON30_LIBRARY)
+PARTS = load_library(on30_path())
 real = pytest.mark.skipif(bool(missing_programs()), reason="needs the real XTrackCAD")
 
 
