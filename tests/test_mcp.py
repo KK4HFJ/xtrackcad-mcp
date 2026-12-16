@@ -184,7 +184,7 @@ def test_tools_offered(tmp_path):
             names = {x.name for x in (await t.session.list_tools()).tools}
             assert names == {
                 "list_parts", "new_layout", "open_layout", "save_layout", "add_part",
-                "add_cut_track", "close_gap", "remove_track", "set_elevation", "describe", "check_layout",
+                "add_cut_track", "close_gap", "remove_track", "set_elevation", "set_deck_thickness", "describe", "check_layout",
                 "parts_list", "profile", "render", "xtrackcad_screenshot"}
             svg = (await t.raw("new_layout", title="x", width=48, height=48)) and (
                 await t.raw("render", format="svg")).content[0].text

@@ -149,21 +149,72 @@ def test_track_centers(apart, expect):
     assert rules_hit(lay) == expect
 
 
-@pytest.mark.parametrize("rails,expect", [
-    (4.5, ["overhead clearance"]),      # over 4 in railhead to railhead, but not under the deck
-    (3.99 + RULES["deck_thickness_in"], ["overhead clearance"]),
-    (4.0 + RULES["deck_thickness_in"], [])])
-def test_overhead_clearance_is_measured_under_the_deck(rails, expect):
+def crossing_tracks(rails):
+    """Level track with another crossing over it; returns the piece that is above."""
     lay = new()
     closed_run(lay, ["44511"] * 3, x=20, y=30, angle=90)
     first, end = closed_run(lay, ["44511"] * 3, x=33, y=15, angle=0)
     lay.set_elevation(first, 1, rails)
     lay.set_elevation(end[0], 2, rails)
+    return lay, first + 1
+
+
+@pytest.mark.parametrize("rails,expect", [
+    (4.5, ["overhead clearance"]),      # over 4 in railhead to railhead, but not under the deck
+    (3.99 + RULES["deck_thickness_in"], ["overhead clearance"]),
+    (4.0 + RULES["deck_thickness_in"], []),
+    (18, [])])                          # the Chilkoot's decks
+def test_overhead_clearance_is_measured_under_the_deck(rails, expect):
+    lay, _ = crossing_tracks(rails)
     faults = check(lay)["faults"]
     assert [f["rule"] for f in faults] == expect
     if faults:
-        assert faults[0]["value"] == pytest.approx(rails - RULES["deck_thickness_in"])
+        assert faults[0]["value"] == pytest.approx(max(0, rails - RULES["deck_thickness_in"]))
         assert faults[0]["value"] < 4
+
+
+def test_a_bridge_can_have_its_own_thickness():
+    assert RULES["deck_thickness_in"] == 5
+    lay, above = crossing_tracks(5.5)
+    assert rules_hit(lay) == ["overhead clearance"]
+    lay.set_deck(above, 1.5)
+    assert rules_hit(lay) == []
+    back = Layout(XtcFile.parse(lay.doc.dump()), PARTS)         # kept when saved
+    assert back.deck(back.track(above)) == 1.5 and back.role(back.track(above)) == "main"
+    assert rules_hit(back) == []
+    lay.set_deck(above, 1.6)
+    assert rules_hit(lay) == ["overhead clearance"]
+    lay.set_deck(above, None)
+    assert lay.deck(lay.track(above)) is None and rules_hit(lay) == ["overhead clearance"]
+
+
+def test_setting_the_lower_track_does_not_help():
+    lay, _ = crossing_tracks(5.5)
+    lay.set_deck(2, 1.5)
+    assert rules_hit(lay) == ["overhead clearance"]
+
+
+def test_one_thin_bridge_does_not_excuse_another_crossing():
+    lay, above = crossing_tracks(5.5)
+    first, end = closed_run(lay, ["44511"] * 3, x=42, y=15, angle=0)
+    lay.set_elevation(first, 1, 5.5)
+    lay.set_elevation(end[0], 2, 5.5)
+    lay.set_deck(above, 1.5)
+    faults = check(lay)["faults"]
+    assert [f["rule"] for f in faults] == ["overhead clearance"] and first + 1 in faults[0]["tracks"]
+
+
+@real
+def test_xtrackcad_keeps_the_bridge_thickness(tmp_path):
+    lay, above = crossing_tracks(5.5)
+    lay.set_deck(above, 1.5)
+    (tmp_path / "a.xtc").write_bytes(lay.doc.dump())
+    with XTrackCAD(tmp_path / "a.xtc") as x:
+        assert x.unexpected_windows() == []
+        x.resave(tmp_path / "b.xtc")
+        assert x.log_text() == ""
+    back = Layout(XtcFile.read(tmp_path / "b.xtc"), PARTS)
+    assert back.deck(back.track(above)) == 1.5 and rules_hit(back) == []
 
 
 # --- stock pieces only -------------------------------------------------------

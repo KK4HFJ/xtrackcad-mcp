@@ -297,14 +297,42 @@ class Layout:
         for i, name in layers.items():
             if role_key(name) == key:
                 return i
-        i = max(layers, default=-1) + 1
+        return self._new_layer(ROLES[key])
+
+    def _new_layer(self, name: str) -> int:
+        i = max(self.layers, default=-1) + 1
         at = max((n for n, r in enumerate(self.doc.records)
                   if r.kind == "LAYERS" and r.head[1].isdigit()), default=None)
         if at is None:
             at = next(n for n, r in enumerate(self.doc.records) if r.kind == "SCALE")
         self.doc.records.insert(
-            at + 1, Record("LAYERS", [f'LAYERS {i} 1 0 1 0 0 0 0 0 "{ROLES[key]}"']))
+            at + 1, Record("LAYERS", [f'LAYERS {i} 1 0 1 0 0 0 0 0 "{name}"']))
         return i
+
+    def deck(self, track: Track) -> float | None:
+        """The thickness set for what carries this track, from its layer's name, if any."""
+        m = re.search(r"\(deck ([\d.]+) in\)", self.layers.get(track.layer, ""))
+        return float(m[1]) if m else None
+
+    def set_deck(self, tid: int, thickness: float | None) -> dict:
+        """Give one track its own deck thickness, or None to go back to the rules' figure.
+
+        It is kept in the layer name, such as "Main (deck 1.5 in)", so XTrackCAD saves it.
+        """
+        self._editable()
+        t = self.track(tid)
+        if thickness is not None and not 0 < thickness <= 100:
+            raise LayoutError("deck thickness is in inches and must be above 0")
+        layer = self.layer_for(self.role(t))
+        if thickness is not None:
+            name = f"{ROLES[self.role(t)]} (deck {thickness:g} in)"
+            layer = next((i for i, n in self.layers.items() if n == name), None)
+            if layer is None:
+                layer = self._new_layer(name)
+        head = t.record.lines[0].split(" ", 3)
+        head[2] = str(layer)
+        t.record.lines[0], t.layer = " ".join(head), layer
+        return {"changed": [tid]}
 
     def track(self, tid: int) -> Track:
         if tid not in self.tracks:

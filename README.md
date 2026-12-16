@@ -75,6 +75,7 @@ Layouts are saved in `~/xtrackcad-layouts`. Set `XTCMCP_DIR` to use another fold
 | `remove_track`, `set_elevation` | Change what is there |
 | `describe` | Every track, joint, height and open endpoint |
 | `check_layout` | Check the plan against a rule set |
+| `set_deck_thickness` | Set how thick the bridge is at one crossing |
 | `parts_list` | Count the parts, with cut pieces listed separately |
 | `profile` | Heights and grades along a run |
 | `render` | Draw the plan as PNG or SVG, with faults in red |
@@ -114,8 +115,10 @@ it, and pass that name to `check_layout`.
 
 - The turnout dimensions are XTrackCAD's. They have not been measured against real pieces.
 - A fouling point is where track centers are 3 in apart (`fouling_distance` in the rules).
-- The deck under an upper track is taken as 1 in thick, from its railhead to the bottom of its
-  benchwork, roadbed included. Measure yours and set `deck_thickness_in` in the rules.
+- An upper deck is taken as 5 in thick, from its railhead to the bottom of its benchwork, so
+  stacked decks need 9 in railhead to railhead (`deck_thickness_in` in the rules). For a bridge,
+  which is thinner, use `set_deck_thickness` on each upper piece that crosses. It is kept in that
+  track's layer name, such as "Main (deck 1.5 in)".
 - `close_gap` tries up to three pieces from each side with a straight run between them. A gap it
   can't close may still have a longer solution. Joints may be off by 0.01 in and 1 degree.
 - Easements, Bezier curves and turntables are treated as straight lines, and their radius is not

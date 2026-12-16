@@ -222,7 +222,7 @@ class Checker:
 
     def side_by_side(self):
         need = self.rules["track_centers"]
-        clear = self.rules["overhead_clearance"] + self.rules["deck_thickness_in"]
+        clear = self.rules["overhead_clearance"]
         hits = []
         for p, q in self._pairs(need):
             for s in (x for x in p.segs if isinstance(x, Line)):
@@ -230,7 +230,7 @@ class Checker:
                     got = self._beside(s, u)
                     if not got or got[0] >= need - EPS or got[1] < ANY_LENGTH:
                         continue
-                    if self._gap_between(p, q) >= clear:
+                    if self._gap_between(p, q) >= clear + self._deck(p, q):
                         continue
                     hits.append((got[0], p, q, got[2]))
         hits.sort(key=lambda h: h[0])
@@ -275,9 +275,15 @@ class Checker:
         a, b = sorted(self._heights(p)), sorted(self._heights(q))
         return max(a[0] - b[1], b[0] - a[1], 0.0)
 
+    def _deck(self, p: Route, q: Route) -> float:
+        """Thickness of what carries the upper of two tracks: its own if set, or the rules'."""
+        upper = max(p, q, key=lambda r: sum(self._heights(r)))
+        own = self.layout.deck(upper.track)
+        return self.rules["deck_thickness_in"] if own is None else own
+
     def overhead(self):
         """Clearance from the lower railhead to the underside of what carries the upper track."""
-        need, deck = self.rules["overhead_clearance"], self.rules["deck_thickness_in"]
+        need = self.rules["overhead_clearance"]
         seen = []
         for p, q in self._pairs(0.0):
             if self._touch(p, q) and any(self.layout.mate(p.track, i) for i in (p.a, p.b)):
@@ -292,7 +298,7 @@ class Checker:
                         at = (a1[0] + hit[0] * (a2[0] - a1[0]), a1[1] + hit[0] * (a2[1] - a1[1]))
                         za = self._height_at(p, da + hit[0] * dist(a1, a2))
                         zb = self._height_at(q, db + hit[1] * dist(b1, b2))
-                        rails = abs(za - zb)
+                        rails, deck = abs(za - zb), self._deck(p, q)
                         gap = max(0.0, rails - deck)
                         if gap < need - EPS and all(dist(at, s) > 1 for s in seen):
                             seen.append(at)

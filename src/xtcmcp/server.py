@@ -255,6 +255,17 @@ def set_elevation(track: int, endpoint: int, height: float | None = None) -> dic
     return after(current().set_elevation(track, endpoint, height))
 
 
+@tool
+def set_deck_thickness(track: int, thickness: float | None = None) -> dict:
+    """Set how thick the bridge or deck under one track is, for the overhead clearance check.
+
+    Give the upper track at a crossing, and the inches from its railhead to the underside of
+    what carries it. Leave thickness out to go back to the rules' figure, which is for a whole
+    deck with its framing (5 in for `cmt`).
+    """
+    return after(current().set_deck(track, thickness))
+
+
 def describe_current() -> dict:
     lay = current()
     length: dict[str, float] = {}
@@ -264,7 +275,8 @@ def describe_current() -> dict:
         role = lay.role(t)
         run = max((r.length for r in t.routes), default=0.0)
         length[role] = round(length.get(role, 0.0) + run, 3)
-        tracks.append({"track": t.id, "part": t.name, "role": role, "length": round(run, 3),
+        deck = {} if lay.deck(t) is None else {"deck_thickness": lay.deck(t)}
+        tracks.append({"track": t.id, "part": t.name, "role": role, "length": round(run, 3), **deck,
                        "endpoints": [{"x": round(e.pos[0], 3), "y": round(e.pos[1], 3),
                                       "angle": round(e.angle, 3), "joined_to": e.joined,
                                       "height": round(z[t.id, i], 3)}

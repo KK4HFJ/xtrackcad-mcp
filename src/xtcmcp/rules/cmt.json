@@ -11,7 +11,7 @@
   "runaround_clear": 42,
   "fouling_distance": 3,
   "overhead_clearance": 4,
-  "deck_thickness_in": 1.0,
+  "deck_thickness_in": 5,
   "track_centers": 3,
   "stock_pieces_only": true,
   "closed_end_parts": ["bumper"],
