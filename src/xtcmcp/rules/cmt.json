@@ -1,0 +1,17 @@
+{
+  "name": "Chilkoot Mining & Timber",
+  "min_radius": {
+    "main": 26, "climb": 26,
+    "spur": 18, "siding": 18, "runaround": 18, "loop": 18, "industry": 18, "cassette": 18
+  },
+  "max_effective_grade": 3.5,
+  "curve_compensation": 32,
+  "level_roles": ["spur", "industry", "cassette"],
+  "level_tolerance": 0.05,
+  "runaround_clear": 42,
+  "fouling_distance": 2.5,
+  "overhead_clearance": 4,
+  "track_centers": 3,
+  "closed_end_parts": ["bumper"],
+  "open_end_roles": ["cassette"]
+}

@@ -1,0 +1,342 @@
+"""Check a layout against a rule set loaded from JSON.
+
+A fault that runs through several joined pieces, such as a whole curve of 22 in track, is
+reported once with all its pieces.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from .geometry import Line, bearing, crossing, dist, heading, point_to_segment, turn
+from .layout import APPROXIMATE, Layout, Route, Track
+
+RULES_DIR = Path(__file__).parent / "rules"
+EPS = 1e-3
+STEP = 0.05             # sampling step for fouling points, inches
+ANY_LENGTH = 0.5        # shortest side-by-side run worth reporting, inches
+
+
+def load_rules(name="cmt") -> dict:
+    names = sorted(p.stem for p in RULES_DIR.glob("*.json"))
+    if name not in names:
+        raise ValueError(f"no rule set {name!r}; available: {', '.join(names)}")
+    return json.loads((RULES_DIR / f"{name}.json").read_text("utf-8"))
+
+
+def _fault(rule, message, tracks, at, value, limit):
+    return {"rule": rule, "message": message, "tracks": sorted(set(tracks)),
+            "at": [round(at[0], 2), round(at[1], 2)], "value": round(value, 3), "limit": limit}
+
+
+class Checker:
+    def __init__(self, layout: Layout, rules: dict):
+        self.layout, self.rules = layout, rules
+        self.role = {t.id: layout.role(t) for t in layout.tracks.values()}
+        self.z = layout.elevations()
+        self.routes = [r for t in layout.tracks.values() for r in t.routes]
+        self.mid = {id(r): self._middle(r) for r in self.routes}
+
+    @staticmethod
+    def _middle(r: Route):
+        pts = r.points()
+        return pts[len(pts) // 2] if len(pts) > 2 else tuple(
+            (a + b) / 2 for a, b in zip(pts[0], pts[-1]))
+
+    def run(self) -> dict:
+        faults = [*self.radius(), *self.grade(), *self.runarounds(), *self.side_by_side(),
+                  *self.overhead(), *self.open_ends()]
+        rough = sorted(t.id for t in self.layout.tracks.values() if t.kind in APPROXIMATE)
+        notes = []
+        if rough:
+            notes.append(f"{len(rough)} easement, Bezier or turntable tracks were measured as "
+                         "straight lines, so their radius was not checked")
+        return {"rules": self.rules["name"], "ok": not faults, "faults": faults,
+                "notes": notes, "approximated_tracks": rough}
+
+    # --- helpers -------------------------------------------------------------
+    def _roles_met(self, r: Route) -> list[str]:
+        """Roles a route serves: its own track's, and for a turnout leg, what it leads to."""
+        roles = [self.role[r.track.id]]
+        if len(r.track.ends) > 2:
+            for i in (r.a, r.b):
+                m = self.layout.mate(r.track, i)
+                if m:
+                    roles.append(self.role[m[0].id])
+        return roles
+
+    def _grouped(self, hits: list[tuple[Route, float]]):
+        """Join hits that touch each other into runs."""
+        left = list(hits)
+        while left:
+            run = [left.pop(0)]
+            grew = True
+            while grew:
+                grew = False
+                for h in list(left):
+                    if any(self._touch(h[0], g[0]) for g in run):
+                        run.append(h)
+                        left.remove(h)
+                        grew = True
+            yield run
+
+    def _touch(self, p: Route, q: Route) -> bool:
+        if p.track is q.track:
+            return True
+        for i in (p.a, p.b):
+            m = self.layout.mate(p.track, i)
+            if m and m[0] is q.track and m[1] in (q.a, q.b):
+                return True
+        return False
+
+    def _heights(self, r: Route) -> tuple[float, float]:
+        return self.z[r.track.id, r.a], self.z[r.track.id, r.b]
+
+    def slope(self, r: Route) -> float:
+        a, b = self._heights(r)
+        return 100 * (b - a) / r.length if r.length else 0.0
+
+    # --- rules ---------------------------------------------------------------
+    def radius(self):
+        limits = self.rules["min_radius"]
+        hits: dict[float, list] = {}
+        for r in self.routes:
+            limit = min(limits[x] for x in self._roles_met(r))
+            if r.min_radius is not None and r.min_radius < limit - EPS:
+                hits.setdefault(limit, []).append((r, r.min_radius))
+        for limit, found in hits.items():
+            for run in self._grouped(found):
+                r, worst = min(run, key=lambda h: h[1])
+                yield _fault("minimum radius",
+                             f"{worst:g} in curve on {self.role[r.track.id]} track; "
+                             f"the minimum is {limit:g} in",
+                             [h[0].track.id for h in run], self.mid[id(r)], worst, limit)
+
+    def grade(self):
+        top, k = self.rules["max_effective_grade"], self.rules["curve_compensation"]
+        level = self.rules["level_roles"]
+        steep, tilted = [], []
+        for r in self.routes:
+            slope = abs(self.slope(r))
+            if self.role[r.track.id] in level:
+                if slope > self.rules["level_tolerance"]:
+                    tilted.append((r, slope))
+            elif slope > EPS:
+                felt = slope + (k / r.min_radius if r.min_radius else 0)
+                if felt > top + 0.005:
+                    steep.append((r, felt))
+        for run in self._grouped(steep):
+            r, worst = max(run, key=lambda h: h[1])
+            slope = abs(self.slope(r))
+            curve = f" plus {worst - slope:.2f}% for the curve" if worst - slope > EPS else ""
+            yield _fault("ruling grade",
+                         f"{slope:.2f}% grade{curve} on {self.role[r.track.id]} track; "
+                         f"the limit is {top:g}% effective",
+                         [h[0].track.id for h in run], self.mid[id(r)], worst, top)
+        for run in self._grouped(tilted):
+            r, worst = max(run, key=lambda h: h[1])
+            yield _fault("level track",
+                         f"{worst:.2f}% grade on {self.role[r.track.id]} track, "
+                         "which must be level",
+                         [h[0].track.id for h in run], self.mid[id(r)], worst, 0)
+
+    def runarounds(self):
+        need, foul = self.rules["runaround_clear"], self.rules["fouling_distance"]
+        done: set[int] = set()
+        for t in self.layout.tracks.values():
+            if self.role[t.id] != "runaround" or t.id in done or len(t.ends) != 2 or not t.routes:
+                continue
+            chain = self._chain(t)
+            done |= {r.track.id for r in chain}
+            ids = [r.track.id for r in chain]
+            ends = []       # the turnout at each end: (track, its endpoint joined to the chain)
+            for r, i in ((chain[0], chain[0].a), (chain[-1], chain[-1].b)):
+                m = self.layout.mate(r.track, i)
+                if m and len(m[0].ends) > 2:
+                    ends.append(m)
+            if len(ends) < 2:
+                yield _fault("run-around", "run-around track does not have a turnout at both ends",
+                             ids, self.mid[id(t.routes[0])], 0, need)
+                continue
+            (p, pi), (q, qi) = ends
+            way = None
+            for lead in (r for r in (*p.routes, *(x.reversed() for x in p.routes)) if r.b == pi):
+                # From the points, take the other leg and look for the far turnout.
+                for other in range(len(p.ends)):
+                    leg = p.route(lead.a, other) if other not in (lead.a, pi) else None
+                    if leg:
+                        rest = self.layout.path(p.id, other, q.id, frozenset(ids))
+                        if rest and (way is None or len(rest) < len(way)):
+                            way = [leg, *rest]
+            if way is None:
+                yield _fault("run-around", "run-around track has no through track beside it",
+                             ids, self.mid[id(t.routes[0])], 0, need)
+                continue
+            pts = [x for r in way for x in r.points()]
+            walls = list(zip(pts, pts[1:]))
+            clear = longest = 0.0
+            for r in chain:
+                line = r.points(STEP)
+                for a, b in zip(line, line[1:]):
+                    c = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                    free = min(point_to_segment(c, *w) for w in walls) >= foul
+                    clear = clear + dist(a, b) if free else 0.0
+                    longest = max(longest, clear)
+            if longest < need - STEP:
+                yield _fault("run-around",
+                             f"run-around is {longest:.1f} in clear between fouling points; "
+                             f"it needs {need:g} in", ids,
+                             self.mid[id(t.routes[0])], longest, need)
+
+    def _chain(self, t: Track) -> list[Route]:
+        """The run of plain run-around track that t is part of, end to end."""
+        run = [t.routes[0]]
+        for front in (False, True):
+            while True:
+                r = run[0] if front else run[-1]
+                m = self.layout.mate(r.track, r.a if front else r.b)
+                if (not m or len(m[0].ends) != 2 or self.role[m[0].id] != "runaround"
+                        or any(m[0] is x.track for x in run)):
+                    break
+                nxt = m[0].route(m[1], 1 - m[1])
+                if not nxt:
+                    break
+                run = [nxt.reversed(), *run] if front else [*run, nxt]
+        return run
+
+    def _pairs(self, reach: float):
+        """Pairs of routes on different tracks whose outlines come within reach."""
+        boxes = []
+        for r in self.routes:
+            xs, ys = zip(*r.points())
+            boxes.append((min(xs), min(ys), max(xs), max(ys), r))
+        boxes.sort(key=lambda b: b[0])
+        for i, a in enumerate(boxes):
+            for b in boxes[i + 1:]:
+                if b[0] > a[2] + reach:
+                    break
+                if a[4].track is not b[4].track and a[1] <= b[3] + reach and b[1] <= a[3] + reach:
+                    yield a[4], b[4]
+
+    def side_by_side(self):
+        need, clear = self.rules["track_centers"], self.rules["overhead_clearance"]
+        hits = []
+        for p, q in self._pairs(need):
+            for s in (x for x in p.segs if isinstance(x, Line)):
+                for u in (x for x in q.segs if isinstance(x, Line)):
+                    got = self._beside(s, u)
+                    if not got or got[0] >= need - EPS or got[1] < ANY_LENGTH:
+                        continue
+                    if self._gap_between(p, q) >= clear:
+                        continue
+                    hits.append((got[0], p, q, got[2]))
+        hits.sort(key=lambda h: h[0])
+        while hits:     # one fault per pair of neighboring runs
+            worst, ids, at = hits[0][0], set(), hits[0][3]
+            group = [hits.pop(0)]
+            grew = True
+            while grew:
+                grew = False
+                for h in list(hits):
+                    if any((self._near(h[1], g[1]) and self._near(h[2], g[2]))
+                           or (self._near(h[1], g[2]) and self._near(h[2], g[1])) for g in group):
+                        group.append(h)
+                        hits.remove(h)
+                        grew = True
+            for _, p, q, _ in group:
+                ids |= {p.track.id, q.track.id}
+            yield _fault("track centers", f"parallel straight tracks are {worst:.2f} in apart; "
+                         f"they need {need:g} in", ids, at, worst, need)
+
+    def _near(self, p: Route, q: Route) -> bool:
+        return p is q or self._touch(p, q)
+
+    @staticmethod
+    def _beside(s: Line, u: Line):
+        """(distance, length side by side, a point there) for two parallel lines."""
+        if s.length < ANY_LENGTH or u.length < ANY_LENGTH:
+            return None
+        h = bearing(s.a, s.b)
+        off = abs(turn(h, bearing(u.a, u.b)))
+        if min(off, 180 - off) > 1:
+            return None
+        dx, dy = heading(h)
+        along = sorted((p[0] - s.a[0]) * dx + (p[1] - s.a[1]) * dy for p in (u.a, u.b))
+        lo, hi = max(0.0, along[0]), min(s.length, along[1])
+        if hi - lo <= 0:
+            return None
+        middle = s.at((lo + hi) / 2)
+        return point_to_segment(middle, u.a, u.b), hi - lo, middle
+
+    def _gap_between(self, p: Route, q: Route) -> float:
+        a, b = sorted(self._heights(p)), sorted(self._heights(q))
+        return max(a[0] - b[1], b[0] - a[1], 0.0)
+
+    def overhead(self):
+        need = self.rules["overhead_clearance"]
+        seen = []
+        for p, q in self._pairs(0.0):
+            if self._touch(p, q) and any(self.layout.mate(p.track, i) for i in (p.a, p.b)):
+                continue
+            a, b = p.points(), q.points()
+            da, done = 0.0, False
+            for a1, a2 in zip(a, a[1:]):
+                db = 0.0
+                for b1, b2 in zip(b, b[1:]):
+                    hit = crossing(a1, a2, b1, b2)
+                    if hit:
+                        at = (a1[0] + hit[0] * (a2[0] - a1[0]), a1[1] + hit[0] * (a2[1] - a1[1]))
+                        za = self._height_at(p, da + hit[0] * dist(a1, a2))
+                        zb = self._height_at(q, db + hit[1] * dist(b1, b2))
+                        gap = abs(za - zb)
+                        if gap < need - EPS and all(dist(at, s) > 1 for s in seen):
+                            seen.append(at)
+                            yield _fault("overhead clearance",
+                                         f"tracks cross with {gap:.2f} in between railheads; "
+                                         f"they need {need:g} in",
+                                         [p.track.id, q.track.id], at, gap, need)
+                        done = True
+                        break
+                    db += dist(b1, b2)
+                if done:
+                    break
+                da += dist(a1, a2)
+
+    def _height_at(self, r: Route, s: float) -> float:
+        a, b = self._heights(r)
+        return a + (b - a) * (s / r.length if r.length else 0)
+
+    def open_ends(self):
+        for e in self.layout.open_ends():
+            if e["role"] in self.rules["open_end_roles"]:
+                continue
+            if any(w in e["part"].lower() for w in self.rules["closed_end_parts"]):
+                continue
+            yield _fault("open end", f"endpoint {e['endpoint']} of track {e['track']} is not "
+                         "joined to anything", [e["track"]], (e["x"], e["y"]), 0, 0)
+
+
+def check(layout: Layout, rules: dict | str = "cmt") -> dict:
+    return Checker(layout, load_rules(rules) if isinstance(rules, str) else rules).run()
+
+
+def profile(layout: Layout, start: int, end: int, goal: int) -> dict:
+    """Heights along the shortest run that leaves track `start` by endpoint `end` (from 1)."""
+    layout.end(start, end)
+    layout.track(goal)
+    way = layout.path(start, end - 1, goal)
+    if way is None:
+        raise ValueError(f"no run leaves track {start} by endpoint {end} and reaches track {goal}")
+    z = layout.elevations()
+    d = 0.0
+    rows = [{"distance": 0.0, "elevation": round(z[start, end - 1], 3)}]
+    for r in way:
+        d += r.length
+        a, b = z[r.track.id, r.a], z[r.track.id, r.b]
+        rows.append({"distance": round(d, 3), "elevation": round(b, 3), "track": r.track.id,
+                     "grade": round(100 * (b - a) / r.length, 3) if r.length else 0.0,
+                     "radius": round(r.min_radius, 3) if r.min_radius else None})
+    grades = [abs(x.get("grade", 0)) for x in rows]
+    return {"length": round(d, 3), "rise": round(rows[-1]["elevation"] - rows[0]["elevation"], 3),
+            "steepest": max(grades), "points": rows}
+

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xtrackcad-mcp"
+version = "0.1.0"
+description = "MCP server that lets an AI read, build, check and draw XTrackCAD track plans"
+readme = "README.md"
+license = "GPL-2.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["mcp>=2.3", "cairocffi>=1.7"]
+
+[project.optional-dependencies]
+test = ["pytest", "pillow"]
+
+[project.scripts]
+xtrackcad-mcp = "xtcmcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+xtcmcp = ["params/*.xtp", "rules/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
