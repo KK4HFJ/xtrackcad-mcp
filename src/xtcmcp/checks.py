@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import easements
 from .benchwork import decks, to_line, within
 from .geometry import Line, bearing, crossing, dist, heading, point_to_segment, turn
 from .layout import APPROXIMATE, Layout, Route, Track
@@ -17,6 +18,7 @@ RULES_DIR = Path(__file__).parent / "rules"
 EPS = 1e-3
 HALF_GAUGE = 0.325                    # from the centerline to a rail, for On30 and HO
 DECK_STEP = 0.25                      # railhead this far outside a deck's heights still counts
+EASE_SLACK = 0.05                     # an easement is drawn in short straight lines
 STEP = 0.05             # sampling step for fouling points, inches
 LONGEST_GAP = 36.0      # two open ends in line and this close are one gap, inches
 ANY_LENGTH = 0.5        # shortest side-by-side run worth reporting, inches
@@ -51,7 +53,7 @@ class Checker:
             (a + b) / 2 for a, b in zip(pts[0], pts[-1]))
 
     def run(self) -> dict:
-        faults = [*self.radius(), *self.grade(), *self.runarounds(), *self.side_by_side(),
+        faults = [*self.radius(), *self.grade(), *self.easements(), *self.runarounds(), *self.side_by_side(),
                   *self.overhead(), *self.walls(), *self.cut_pieces(), *self.open_ends()]
         edges = list(self.benchwork()) if self.decks else []
         faults += [f for warning, f in edges if not warning]
@@ -335,21 +337,55 @@ class Checker:
         return a + (b - a) * (s / r.length if r.length else 0)
 
     def walls(self):
-        """Track outside the room or, where no benchwork is drawn, too near a wall."""
-        need = 0 if self.decks else self.rules["min_backdrop_in"]
+        """Track and deck edges outside the room, and track too near a wall.
+
+        The wall counts as the backdrop for track that no drawn deck carries.
+        """
+        back = self.rules["min_backdrop_in"]
         w, h = self.layout.room
-        hits, at = [], {}
+        hits, where = [], {}
         for r in self.routes:
             room, p = min((min(x, y, w - x, h - y) - HALF_GAUGE, (x, y)) for x, y in r.points())
+            own = all(any(d.low - DECK_STEP <= z <= d.high + DECK_STEP for d in self.decks)
+                      for z in self._heights(r))
+            need = 0 if own else back
             if room < need - EPS:
                 hits.append((r, room))
-                at[id(r)] = p
+                where[id(r)] = p, need
         for run in self._grouped(hits):
             r, worst = min(run, key=lambda x: x[1])
-            where = (f"goes {-worst:.2f} in outside the room" if worst < 0 else
-                     f"has a rail {worst:.2f} in from the wall")
-            yield _fault("room", f"track {where}; it must be {need:g} in or more",
-                         [x[0].track.id for x in run], at[id(r)], worst, need)
+            p, need = where[id(r)]
+            text = (f"track goes {-worst:.2f} in outside the room" if worst < 0 else
+                    f"far rail is {worst:.2f} in from the wall; it needs {need:g} in")
+            yield _fault("room", text, [x[0].track.id for x in run], p, worst, need)
+        for d in self.decks:
+            for name, line in (("fascia", d.fascia), ("backdrop", d.backdrop)):
+                out, p = min((min(x, y, w - x, h - y), (x, y)) for x, y in line)
+                if out < -EPS:
+                    yield _fault("room", f"the {d.name} deck's {name} goes {-out:.2f} in outside "
+                                 "the room", [], p, out, 0)
+
+    def easements(self):
+        """Every change of grade needs a vertical curve, clear of turnouts and level track."""
+        need, level = self.rules["vertical_easement_in"], self.rules["level_roles"]
+        found = easements.changes(self.layout, self.z, self.rules["grade_change_tolerance"], level)
+        others = easements.joints(found)
+        for c in found:
+            ids = [t for t, _ in c.ends]
+            ends = [easements.room(self.layout, c, s, need / 2, level, others) for s in (0, 1)]
+            space, why = min(ends)
+            if space < need / 2 - EPS:
+                yield _fault("vertical easement",
+                             f"grade changes by {c.change:.2f}%, and a {need:g} in easement "
+                             f"centered here would overlap {why}", ids, c.at,
+                             max(0.0, 2 * space), need)
+                continue
+            got = easements.marked(self.layout, c)
+            if got < need - EASE_SLACK:
+                yield _fault("vertical easement",
+                             f"grade changes by {c.change:.2f}% "
+                             + (f"over {got:.1f} in" if got else "in a kink")
+                             + f"; it must ease over {need:g} in or more", ids, c.at, got, need)
 
     def reach_limit(self, height: float) -> float:
         """How far back a track may be at this railhead height, between the heights given."""

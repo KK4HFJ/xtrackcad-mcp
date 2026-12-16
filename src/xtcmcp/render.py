@@ -16,7 +16,7 @@ RED, EDGE, TIE = (0.85, 0, 0), (0.69, 0.69, 0.69), (0.72, 0.55, 0.45)
 TIE_LENGTH, TIE_WIDTH, TIE_SPACING = 1.25, 0.18, 0.6
 TINT = {"main": (0.15, 0.1, 0.08), "climb": (0.55, 0.27, 0.07), "spur": (0.1, 0.35, 0.65),
         "siding": (0.1, 0.5, 0.25), "runaround": (0.1, 0.5, 0.25), "loop": (0.45, 0.2, 0.6),
-        "industry": (0.1, 0.35, 0.65), "cassette": (0.5, 0.5, 0.1)}
+        "industry": (0.1, 0.35, 0.65), "cassette": (0.5, 0.5, 0.1), "gate": (0.8, 0.45, 0)}
 
 
 def _color(value: str):

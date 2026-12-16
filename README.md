@@ -98,23 +98,29 @@ The included rule set, `cmt`, is for the Chilkoot Mining & Timber, an On30 railr
 | Radius on main and climb | 26 in or more |
 | Radius on spurs, sidings, run-arounds and loops | 18 in or more |
 | Grade, plus 32 / radius on curves | 3.5% or less |
-| Spurs and industry tracks | Level |
+| Change of grade | Eased over 12 in or more, clear of turnouts, level track and other easements |
+| Spurs, industry tracks, cassettes and gates | Level |
 | Run-around length between fouling points | 42 in or more |
 | Clearance under a crossing track, from the lower railhead to the underside of its deck | 4 in or more |
 | Centers of parallel straight tracks | 3 in or more |
 | Near rail to the fascia (front edge of the deck) | 2 in or more |
-| Far rail to the backdrop (or to the wall, if no benchwork is drawn) | 3 in or more |
+| Far rail to the backdrop, or to the wall where no deck is drawn | 3 in or more |
+| Track and deck edges | Inside the room |
 | Reach, from the fascia to the far rail of the farthest track | 24 in at 36 in railhead, down to 18 in at 54 in |
 | Pieces | Stock only; a gap that needs a cut piece is a fault, with its length |
 | Open endpoints | Reported, unless cassette or bumper |
 
 A track's role comes from the name of its XTrackCAD layer: Main, Climb, Spur, Siding, Run-around,
-Loop, Industry or Cassette. Anything else counts as main.
+Loop, Industry, Cassette or Gate. Anything else counts as main.
 
 `set_benchwork` draws a deck's front and back edges, and `mark_access` marks a reach-through opening or
 removable scenery, where too long a reach is a warning instead of a fault. Both are kept as drawn lines
 on layers such as "Benchwork lower fascia (36 in)", so XTrackCAD shows and saves them. Fascia and reach
 are only checked where benchwork is drawn.
+
+`ease_grades` marks a vertical easement at every change of grade, as a line drawn along the track on the
+layer "Vertical easement". Heights in the file still change grade at a joint, which is the middle of the
+easement, as on a surveyor's profile.
 
 To use your own standards, copy `src/xtcmcp/rules/cmt.json` to a new name in the same folder, edit
 it, and pass that name to `check_layout`.

@@ -59,7 +59,7 @@ def within(p: Point, shape: list[Point], edge=0.05) -> bool:
     return odd
 
 
-def _lines(layout: Layout, layer: int) -> list[list[Point]]:
+def drawn_lines(layout: Layout, layer: int) -> list[list[Point]]:
     """The polylines drawn on a layer, one for each drawing record."""
     out = []
     for r in layout.doc.records:
@@ -83,7 +83,7 @@ def decks(layout: Layout) -> list[Deck]:
     found: dict[str, Deck] = {}
     for layer, name in layout.layers.items():
         m = NAME.fullmatch(name)
-        drawn = _lines(layout, layer) if m else []
+        drawn = drawn_lines(layout, layer) if m else []
         if not drawn:
             continue
         low = float(m[3])
@@ -95,18 +95,23 @@ def decks(layout: Layout) -> list[Deck]:
     return [d for d in found.values() if d.fascia and d.backdrop]
 
 
-def _draw(layout: Layout, deck: str, what: str, low: float, high: float, pts: list[Point]):
-    span = f"{low:g} in" if low == high else f"{low:g} to {high:g} in"
-    name = f"Benchwork {deck} {what} ({span})"
-    layer = next((i for i, n in layout.layers.items() if n == name), None)
+def draw_line(layout: Layout, layer_name: str, color: int, pts: list[Point]):
+    """Add a drawn polyline on a layer, which is made if it is not there."""
+    layer = next((i for i, n in layout.layers.items() if n == layer_name), None)
     if layer is None:
-        layer = layout._new_layer(name)
+        layer = layout._new_layer(layer_name)
     lines = [f"DRAW {layout._next_id()} {layer} 0 0 0 0.000000 0.000000 0 0.000000"]
-    lines += [f"\tL3 {COLORS[what]} {num(WIDTH)} {num(a[0])} {num(a[1])} 0 {num(b[0])} {num(b[1])} 0"
+    lines += [f"\tL3 {color} {num(WIDTH)} {num(a[0])} {num(a[1])} 0 {num(b[0])} {num(b[1])} 0"
               for a, b in zip(pts, pts[1:])]
     records = layout.doc.records
     at = next((n for n, r in enumerate(records) if r.kind.startswith("END")), len(records))
     records.insert(at, Record("DRAW", [*lines, "\tEND$SEGS"]))
+
+
+def _draw(layout: Layout, deck: str, what: str, low: float, high: float, pts: list[Point]):
+    span = f"{low:g} in" if low == high else f"{low:g} to {high:g} in"
+    name = f"Benchwork {deck} {what} ({span})"
+    draw_line(layout, name, COLORS[what], pts)
 
 
 def _erase(layout: Layout, deck: str):

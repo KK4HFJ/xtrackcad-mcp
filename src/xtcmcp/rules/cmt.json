@@ -1,13 +1,15 @@
 {
   "name": "Chilkoot Mining & Timber",
   "min_radius": {
-    "main": 26, "climb": 26,
+    "main": 26, "climb": 26, "gate": 26,
     "spur": 18, "siding": 18, "runaround": 18, "loop": 18, "industry": 18, "cassette": 18
   },
   "max_effective_grade": 3.5,
   "curve_compensation": 32,
-  "level_roles": ["spur", "industry", "cassette"],
+  "level_roles": ["spur", "industry", "cassette", "gate"],
   "level_tolerance": 0.05,
+  "vertical_easement_in": 12,
+  "grade_change_tolerance": 0.3,
   "runaround_clear": 42,
   "fouling_distance": 3,
   "overhead_clearance": 4,

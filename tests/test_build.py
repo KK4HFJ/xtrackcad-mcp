@@ -5,6 +5,7 @@ import pytest
 
 from xtcmcp.benchwork import add_access, decks, set_deck
 from xtcmcp.checks import check, load_rules, profile
+from xtcmcp.easements import mark as ease
 from xtcmcp.driver import XTrackCAD, missing_programs
 from xtcmcp.geometry import dist
 from xtcmcp.layout import Layout, LayoutError, load_library
@@ -108,6 +109,7 @@ def switching_layout(faulty: bool) -> Layout:
     if faulty:
         lay.set_elevation(spur_sw, 3, 0)
         lay.set_elevation(s[0], s[1], 0.36)
+    ease(lay, RULES, 12)
     return lay
 
 
@@ -239,6 +241,112 @@ def test_a_curve_that_bulges_through_the_wall_is_found():
     closed_run(lay, ["44519"] * 10, x=20, y=40, angle=270)
     (fault,) = check(lay)["faults"]
     assert fault["rule"] == "room" and fault["value"] == pytest.approx(-6.325, abs=0.01)
+
+
+def test_track_outside_the_room_fails_with_benchwork_too():
+    lay = on_deck(20, 36, rails=10)
+    run(lay, ["44511"] * 2, x=8, y=80, angle=270)           # through the west wall
+    for t in lay.tracks:
+        lay.set_elevation(t, 1, 36)
+    (fault,) = [f for f in check(lay)["faults"] if f["rule"] == "room"]
+    assert fault["value"] == pytest.approx(-10.325, abs=0.01)
+
+
+def test_deck_edges_must_be_inside_the_room():
+    lay = on_deck(20, 36, backdrop=-2, rails=10)
+    (fault,) = check(lay)["faults"]
+    assert fault["rule"] == "room" and "backdrop" in fault["message"] and fault["value"] == -2
+
+
+def test_the_wall_is_the_backdrop_where_no_deck_is_drawn():
+    lay = on_deck(20, 36, rails=10)
+    closed_run(lay, ["44511"] * 3, x=141.5, y=30, angle=0)          # at height 0: no deck there
+    (fault,) = check(lay)["faults"]
+    assert fault["rule"] == "room" and fault["value"] == pytest.approx(2.175, abs=0.01)
+
+
+# --- vertical easements -------------------------------------------------------
+def hill(before, up, after, gate=False):
+    """Level track, 3% up, level track; a turnout before it and a turnout or gate after."""
+    lay = new(260, 96)
+    a = lay.add_part("44135", leg=2, x=20, y=40, angle=90)["track"]     # points to the east
+    foot = run(lay, straight(before), at=(a, 1))
+    top = run(lay, straight(up), "climb", foot)
+    lay.set_elevation(*foot, 0)
+    lay.set_elevation(*top, 0.03 * up)
+    end = run(lay, straight(after), at=top)
+    if gate:
+        end = run(lay, ["44584"], "gate", end)
+    else:
+        end = (lay.add_part("44135", join_track=end[0], join_endpoint=end[1])["track"], 2)
+    lay.set_elevation(*end, 0.03 * up)
+    return lay
+
+
+def straight(length):
+    return [m.part.number.split("/")[0] for m in straight_run(PARTS, length)] if length else []
+
+
+def eased(lay):
+    return [f for f in check(lay)["faults"] if f["rule"] == "vertical easement"]
+
+
+def test_a_kink_is_a_fault_until_it_is_eased():
+    lay = hill(9, 36, 9)
+    # The turnout starts at 20 and is 15.5 long, then 9 level, then 36 up.
+    assert [f["at"][0] for f in eased(lay)] == pytest.approx([44.5, 80.5], abs=0.01)
+    assert all("kink" in f["message"] for f in eased(lay))
+    ease(lay, RULES, 9)
+    assert [f["value"] for f in eased(lay)] == pytest.approx([9, 9], abs=0.01)
+    ease(lay, RULES, 12)
+    assert eased(lay) == []
+
+
+@pytest.mark.parametrize("before,up,after,gate,expect", [
+    (6, 12, 6, False, []), (6, 12, 6, True, []),            # just fits
+    (4.5, 36, 9, False, ["turnout"]), (9, 36, 4.5, False, ["turnout"]),
+    (9, 36, 4.5, True, ["gate"]), (9, 36, 0, True, ["gate"]),
+    (9, 9, 9, False, ["next change", "next change"])])
+def test_an_easement_stays_off_turnouts_gates_and_other_easements(before, up, after, gate, expect):
+    lay = hill(before, up, after, gate)
+    ease(lay, RULES, 12)
+    got = eased(lay)
+    assert len(got) == len(expect) and all(w in f["message"] for w, f in zip(expect, got))
+
+
+def test_the_climb_is_still_held_to_the_ruling_grade():
+    lay = hill(9, 36, 9)
+    lay.set_elevation(max(t.id for t in lay.tracks.values() if lay.role(t) == "climb"), 2, 1.3)
+    ease(lay, RULES, 12)
+    assert "ruling grade" in rules_hit(lay)
+
+
+def test_an_easement_follows_a_curve_and_moves_with_the_grade():
+    lay = new(260, 96)
+    start = run(lay, ["44511"], x=30, y=20, angle=90)
+    foot = run(lay, ["44584"], at=start)
+    bend = run(lay, ["44519"] * 2, "climb", foot)
+    top = run(lay, ["44584"], "climb", bend)
+    lay.set_elevation(*foot, 0)
+    lay.set_elevation(*bend, 0.3)
+    lay.set_elevation(*top, 0.3 + 0.03 * 36)
+    ease(lay, RULES, 12)
+    assert eased(lay) == []
+    lay.set_elevation(*foot, None)                          # now it starts somewhere else
+    lay.set_elevation(*start, 0)
+    (fault,) = eased(lay)
+    assert "kink" in fault["message"] and fault["at"][0] == pytest.approx(39, abs=0.01)
+
+
+@real
+def test_xtrackcad_keeps_the_easements(tmp_path):
+    lay = hill(9, 36, 9)
+    ease(lay, RULES, 12)
+    (tmp_path / "a.xtc").write_bytes(lay.doc.dump())
+    with XTrackCAD(tmp_path / "a.xtc", [on30_path()]) as x:
+        assert x.unexpected_windows() == []
+        x.resave(tmp_path / "b.xtc")
+    assert eased(Layout(XtcFile.read(tmp_path / "b.xtc"), PARTS)) == []
 
 
 # --- benchwork: fascia, backdrop and reach ------------------------------------

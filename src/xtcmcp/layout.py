@@ -17,7 +17,7 @@ APPROXIMATE = {"JOINT", "CORNU", "BEZIER", "TURNTABLE"}     # drawn and measured
 NO_ELEV = ["0", "0.0", "0.0", "0.0", "0.0", "0", "0", "0", "0.000000"]
 ROLES = {"main": "Main", "climb": "Climb", "spur": "Spur", "siding": "Siding",
          "runaround": "Run-around", "loop": "Loop", "industry": "Industry",
-         "cassette": "Cassette"}
+         "cassette": "Cassette", "gate": "Gate"}
 
 
 class LayoutError(ValueError):

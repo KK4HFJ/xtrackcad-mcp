@@ -15,7 +15,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import benchwork, checks, stock
+from . import benchwork, checks, easements, stock
 from .driver import XTrackCAD, library_contents, missing_programs
 from .layout import ROLES, Layout, LayoutError, load_library
 from .library import (NO_LIBRARY, ON30_NAME, LibraryError, installed_files, on30_path,
@@ -253,6 +253,20 @@ def set_elevation(track: int, endpoint: int, height: float | None = None) -> dic
     Track between two set heights climbs evenly.
     """
     return after(current().set_elevation(track, endpoint, height))
+
+
+@tool
+def ease_grades(length: float = 12, rules: str = "cmt") -> dict:
+    """Mark a vertical easement, a smooth curve from one grade to the next, at every change of grade.
+
+    Set all the heights first, then call this; call it again after changing them. Each easement
+    is centered on the joint where the grade changes, so it needs half its length free on each
+    side. no_room says what is in the way: a turnout, level track such as a spur or gate, or the
+    next easement. Move the change of grade away from it and call this again.
+    """
+    if not 0 < length <= 120:
+        raise LayoutError("length is in inches and must be above 0")
+    return {"easements": easements.mark(current(), checks.load_rules(rules), length)}
 
 
 @tool
