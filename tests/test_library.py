@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 from test_mcp import server
 
-from xtcmcp.driver import XTrackCAD, missing_programs
+from xtcmcp.driver import DriverError, XTrackCAD, missing_programs
 from xtcmcp.layout import Layout, load_library
 from xtcmcp.library import HO_NAMES, installed_files, on30_path, user_params
 
@@ -162,3 +162,11 @@ def test_without_the_library_the_server_says_how_to_make_it(tmp_path, monkeypatc
             r = await t.raw("add_part", part="44511", x=1, y=1)
             assert r.is_error and "setup-library" in r.content[0].text
     asyncio.run(go())
+
+
+@pytest.mark.parametrize("system", ["win32", "darwin"])
+def test_the_screenshot_says_it_needs_linux(system, monkeypatch):
+    monkeypatch.setattr("xtcmcp.driver.sys.platform", system)
+    assert missing_programs()
+    with pytest.raises(DriverError, match="not supported on Windows or Mac yet"):
+        XTrackCAD("x.xtc")

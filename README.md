@@ -106,7 +106,8 @@ On Windows, as an extension:
 1. Install XTrackCAD.
 2. Download the `.mcpb` file from the
    [latest release](https://github.com/KK4HFJ/xtrackcad-mcp/releases/latest).
-3. Open that file with the Claude desktop app and choose Install.
+3. Open that file with the Claude desktop app and choose Install. If Windows doesn't know what to open
+   it with, look in the app's Settings > Extensions for the choice to install from a file.
 4. Choose the folder XTrackCAD is installed in. The extension makes the On30 library from it.
 
 By hand, on any system:
@@ -151,6 +152,8 @@ Claude starts the server through `ssh`, and everything goes over that connection
 
    For the desktop app, edit the config as above with `"command": "ssh"` and
    `"args": ["-T", "-o", "BatchMode=yes", "user@your-pi", "/path/to/xtrackcad-mcp/.venv/bin/xtrackcad-mcp"]`.
+   On Windows, also add `"env": { "ProgramData": "C:\\ProgramData" }`. Without it, Windows' `ssh` can
+   stop at once with no message, because apps may start servers without that variable.
 
 ### claude.ai, web and mobile
 
@@ -233,7 +236,7 @@ too: pass its name in `libraries` when you start a layout. `list_parts` shows th
 | Centers of parallel straight tracks, at least | 3 in | 1.93 in | 1.05 in |
 | Near rail to the fascia (front edge of the deck), at least | 2 in | 1.5 in | 1 in |
 | Far rail to the backdrop, or to the wall where no deck is drawn, at least | 3 in | 1.5 in | 1 in |
-| Length allowed for one car | not set | 6 in | 3.5 in |
+| Length allowed for one car | 6 in, for short ore, coal and log cars | 6 in | 3.5 in |
 | A piece that has to be cut | a fault | allowed | allowed |
 
 HO and N clearance and track centers are from
@@ -272,6 +275,8 @@ it, and pass that name to `check_layout`. The copy's `scales` and `gauge` should
 - XTrackCAD draws the #6 turnouts (44135, 44136) 11.5 in long, but owners measure 15.5 in, so
   `setup-library` redraws them. Where the diverging end sits comes from one owner's measurements.
   Check a real one before you buy or cut to a plan. The other turnouts are XTrackCAD's, unmeasured.
+- That correction is only in the On30 library. In HO the #6 turnouts are still XTrackCAD's, 11.5 in long.
+  `list_parts` and `add_part` warn about them, and `close_gap` won't use them.
 - If you ran `setup-library` before this fix, run it again. Plans already saved keep the old, short #6 turnouts, so lay them out again.
 - XTrackCAD's N library names straight 44883 "15 in" but draws it 10 in long. `list_parts` warns about it,
   and `close_gap` won't use it. Measure one.

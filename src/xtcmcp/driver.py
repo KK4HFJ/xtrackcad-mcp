@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from pathlib import Path
 from .library import NOT_INSTALLED, on30_path, xtrackcad
 
 NEEDED = ("Xvfb", "xdotool", "scrot")
+LINUX_ONLY = ("running XTrackCAD from here is not supported on Windows or Mac yet, only on Linux. "
+              "Use render for a picture, or save the plan and open it in XTrackCAD yourself")
 
 
 class DriverError(RuntimeError):
@@ -34,6 +37,8 @@ class Window:
 
 
 def missing_programs() -> list[str]:
+    if not sys.platform.startswith("linux"):
+        return ["Linux"]
     return ([] if xtrackcad() else ["xtrkcad"]) + [p for p in NEEDED if not shutil.which(p)]
 
 
@@ -49,6 +54,8 @@ class XTrackCAD:
 
     def __init__(self, layout, libraries=None, scale="On30", size=(1600, 1100),
                  dpi: float = 10):
+        if not sys.platform.startswith("linux"):
+            raise DriverError(LINUX_ONLY)
         if not xtrackcad():
             raise DriverError(NOT_INSTALLED)
         gone = missing_programs()

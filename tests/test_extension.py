@@ -9,6 +9,9 @@ from pathlib import Path
 import jsonschema
 import pytest
 
+from xtcmcp.layout import LayoutError
+from xtcmcp.server import home
+
 ROOT = Path(__file__).parent.parent
 SCHEMA = json.loads((Path(__file__).parent / "mcpb-manifest-v0.4.schema.json").read_text("utf-8"))
 
@@ -52,3 +55,25 @@ def test_the_packed_server_starts_and_makes_the_library(unpacked, tmp_path):
             got = await s.call_tool("list_parts", {"search": "44135"})
             return json.loads(got.content[0].text)
     assert asyncio.run(go())["count"] == 1
+
+
+@pytest.mark.parametrize("given,saved", [
+    ("${HOME}/xtrackcad-layouts", "xtrackcad-layouts"),     # as the desktop app passes it on
+    ("$HOME/plans", "plans"), ("~/plans", "plans"),
+    ("${user_config.layouts}", "xtrackcad-layouts"), ("", "xtrackcad-layouts")])
+def test_the_layouts_folder_is_in_the_home_folder(given, saved, tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(Path, "expanduser",
+                        lambda p: tmp_path / str(p)[2:] if str(p).startswith("~") else p)
+    monkeypatch.delenv("HOME", raising=False)               # as on Windows
+    monkeypatch.setenv("XTCMCP_DIR", given)
+    assert home() == (tmp_path / saved).resolve() and home().is_dir()
+
+
+@pytest.mark.parametrize("given", ["plans", "${NOT_SET}/plans"])
+def test_a_relative_layouts_folder_is_refused(given, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XTCMCP_DIR", given)
+    with pytest.raises(LayoutError, match="must be a full path"):
+        home()
+    assert not list(tmp_path.iterdir())

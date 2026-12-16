@@ -21,6 +21,7 @@
   "min_backdrop_in": 3,
   "max_reach_in": [[36, 24], [54, 18]],
   "track_centers": 3,
+  "car_spot_in": 6,
   "stock_pieces_only": true,
   "closed_end_parts": ["bumper"],
   "open_end_roles": ["cassette"]

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.1
+
+- `cmt` allows 6 in for each car, so `check_layout` says how many cars its sidings hold.
+- On Windows and Mac, `xtrackcad_screenshot` says plainly that it needs Linux.
+- In HO, `list_parts` and `add_part` warn that XTrackCAD draws the E-Z Track #6 turnouts shorter than
+  owners measure them, and `close_gap` no longer uses them.
+- Fixed: with the desktop extension's default layouts folder, plans were saved inside the extension
+  itself, where an update could delete them. They now go to `xtrackcad-layouts` in your home folder.
+  If you used 0.1.0 that way, copy your plans out before you update.
+- The guides give the setting that Windows' `ssh` needs when the desktop app starts it.
+
 ## 0.1.0
 
 First release.

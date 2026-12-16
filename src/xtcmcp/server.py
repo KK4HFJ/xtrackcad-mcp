@@ -21,9 +21,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from . import benchwork, checks, easements, stock
 from .driver import XTrackCAD, library_contents, missing_programs
-from .layout import ROLES, Layout, LayoutError, load_library
+from .layout import ROLES, Layout, LayoutError, find_part, load_library
 from .library import (HO_NAMES, N_NAMES, NO_LIBRARY, ON30_NAME, LibraryError, installed_files,
-                      on30_path, setup_library)
+                      on30_path, path_setting, setup_library)
 from .render import render as draw
 from .xtcfile import XtcFile
 
@@ -71,7 +71,11 @@ def state_of(ctx: Context) -> State:
 
 
 def home() -> Path:
-    d = Path(os.environ.get("XTCMCP_DIR", "~/xtrackcad-layouts")).expanduser()
+    d = path_setting("XTCMCP_DIR") or Path.home() / "xtrackcad-layouts"
+    if not d.is_absolute():
+        # It would depend on where the server was started. For the desktop extension that is
+        # its own folder, which an update may replace.
+        raise LayoutError(f"the layouts folder (XTCMCP_DIR) must be a full path, not {str(d)!r}")
     d.mkdir(parents=True, exist_ok=True)
     return d.resolve()
 
@@ -264,7 +268,10 @@ def add_part(part: str, role: str = "main", leg: int = 1, join_track: int | None
     """
     if not current().parts:
         raise LayoutError(no_parts(current().scale))
-    return after(current().add_part(part, leg, role, join_track, join_endpoint, x, y, angle))
+    lay = current()
+    result = after(lay.add_part(part, leg, role, join_track, join_endpoint, x, y, angle))
+    doubt = find_part(lay.parts, part).doubt
+    return {**result, "warning": doubt} if doubt else result
 
 
 @tool
@@ -445,7 +452,11 @@ def render(dpi: float = 10, labels: bool = False, show_faults: bool = True,
 
 @tool
 def xtrackcad_screenshot(dpi: float = 10):
-    """Have the real XTrackCAD open the layout and export a picture of it. Takes ~10 s."""
+    """Have the real XTrackCAD open the layout and export a picture of it. Takes ~10 s.
+
+    This server must be running on Linux. It may be on another computer, such as a Raspberry Pi
+    reached over SSH, so Claude's own computer doesn't matter. Without Linux, use render.
+    """
     if not 1 <= dpi <= 100:
         raise LayoutError("dpi must be between 1 and 100")
 
@@ -499,7 +510,10 @@ def main(argv: list[str] | None = None):
             return http.serve(mcp, 8000 if a.port is None else a.port, a.public_host)
         except (http.TokenError, OSError) as e:
             sys.exit(f"xtrackcad-mcp: {e}")
-    if missing_programs():
+    if not sys.platform.startswith("linux"):
+        print("xtrackcad-mcp: xtrackcad_screenshot needs Linux; the other tools work here",
+              file=sys.stderr)
+    elif missing_programs():
         print("xtrackcad-mcp: not found: " + ", ".join(missing_programs())
               + "; xtrackcad_screenshot is unavailable", file=sys.stderr)
     mcp.run("stdio")

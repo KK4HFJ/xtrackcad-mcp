@@ -13,7 +13,8 @@ import sys
 from pathlib import Path
 
 ON30_NAME = "BachmannEZ-On30"
-HO_NAMES = ("BachmannEZ-HO.xtp", "HO-Bachmann EZ.xtp")      # 5.3 uses the second
+# 5.3.0 has the second; 5.3.1 also has the third, which is the same track plus an 18 in straight.
+HO_NAMES = ("BachmannEZ-HO.xtp", "HO-Bachmann EZ.xtp", "HO-BachmannEZ.xtp")
 N_NAMES = ("BachmannEZ-N.xtp", "N-Bachmann EZ.xtp")
 NOT_INSTALLED = ("XTrackCAD not installed: it is not on the PATH, and XTRKCAD_PATH does not "
                  "point to it")
@@ -41,11 +42,24 @@ class LibraryError(RuntimeError):
     pass
 
 
+def path_setting(name: str) -> Path | None:
+    """A path from the environment, or None if it isn't set.
+
+    The Claude desktop app can pass on ${HOME} as it stands, and Windows has no HOME variable.
+    """
+    given = os.environ.get(name, "").strip()
+    if not given or given.startswith("${user_config."):       # left empty in the desktop app
+        return None
+    for home in ("${HOME}", "$HOME"):
+        if given == home or given.startswith((home + "/", home + "\\")):
+            given = "~" + given[len(home):]
+    return Path(os.path.expandvars(given)).expanduser()
+
+
 def xtrackcad() -> str | None:
     """The XTrackCAD program: XTRKCAD_PATH (the program or its folder), or from the PATH."""
-    given = os.environ.get("XTRKCAD_PATH")
-    if given:
-        p = Path(given).expanduser()
+    p = path_setting("XTRKCAD_PATH")
+    if p:
         for c in (p, p / "xtrkcad", p / "xtrkcad.exe", p / "bin/xtrkcad", p / "bin/xtrkcad.exe"):
             if c.is_file():
                 return str(c)
@@ -67,8 +81,9 @@ def installed_files() -> Path | None:
 
 def user_params() -> Path:
     """The user's own XTrackCAD parameter folder."""
-    if os.environ.get("XTRKCAD_PARAMS"):
-        return Path(os.environ["XTRKCAD_PARAMS"]).expanduser()
+    given = path_setting("XTRKCAD_PARAMS")
+    if given:
+        return given
     if sys.platform == "win32" and os.environ.get("APPDATA"):
         return Path(os.environ["APPDATA"]) / "XTrackCAD" / "params"
     return Path.home() / ".xtrkcad" / "params"

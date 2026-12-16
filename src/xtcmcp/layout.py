@@ -213,7 +213,15 @@ class Part:
 
     @property
     def doubt(self) -> str:
-        """Why not to trust this part: XTrackCAD draws N straight 44883, "15 in", 10 in long."""
+        """Why not to trust this part.
+
+        XTrackCAD draws N straight 44883, "15 in", 10 in long, and the HO E-Z Track #6
+        turnouts 11.5 in long, though owners measure 15.5 in. See NO6 in library.py.
+        """
+        if (self.number in ("44135", "44136") and "E-Z Track" in self.maker
+                and dist(self.ends[0].pos, self.ends[1].pos) < 15):
+            return ("XTrackCAD draws this #6 turnout 11.5 in long, but owners measure 15.5 in; "
+                    "measure one before you rely on the plan")
         m = re.search(r'\bStraight ([\d.]+)(?:"|in)$', self.description)
         if not m or len(self.ends) != 2:
             return ""

@@ -144,6 +144,21 @@ def test_a_part_drawn_at_the_wrong_length_is_not_used_to_fill_gaps():
     assert "44815" in used and "44883" not in used
 
 
+def test_the_short_ho_number_six_is_warned_about(tmp_path):
+    parts = load_library(EZ_HO)
+    assert {p.number for p in parts if p.doubt} == {"44135", "44136"}
+    assert not {"44135", "44136"} & {m.part.number for m in moves(parts, turnouts=True)}
+
+    async def go():
+        async with server(tmp_path) as t:
+            for scale, short in (("HO", True), ("On30", False)):
+                await t("new_layout", title="x", width=60, height=30, scale=scale)
+                got = await t("add_part", part="44135", x=10, y=10, angle=90)
+                assert ("owners measure 15.5 in" in got.get("warning", "")) == short
+                assert "warning" not in await t("add_part", part="44501", x=10, y=20, angle=90)
+    asyncio.run(go())
+
+
 def test_the_default_library_follows_the_scale(tmp_path):
     async def go():
         async with server(tmp_path) as t:

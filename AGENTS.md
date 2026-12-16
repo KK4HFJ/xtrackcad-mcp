@@ -104,13 +104,16 @@ claude mcp add --scope user xtrackcad -- ssh -T -o BatchMode=yes user@host /full
 
 Desktop app: as in 4D, with `"command": "ssh"` and
 `"args": ["-T", "-o", "BatchMode=yes", "user@host", "/full/path/xtrackcad-mcp/.venv/bin/xtrackcad-mcp"]`.
+On Windows, also add `"env": { "ProgramData": "C:\\ProgramData" }`: without that variable, Windows' `ssh`
+can stop at once with no message.
 
 XTrackCAD, Xvfb and xdotool are needed only on the other computer, and plans are saved there.
 
 ### 4C. Desktop app on Windows: the extension
 
 They download the `.mcpb` file from https://github.com/KK4HFJ/xtrackcad-mcp/releases/latest and open it with the Claude desktop app, choose
-Install, and pick the folder XTrackCAD is installed in. It makes the parts library itself.
+Install, and pick the folder XTrackCAD is installed in. If Windows doesn't know what to open the file
+with, they look in the app's Settings > Extensions for the choice to install from a file. It makes the parts library itself.
 
 ### 4D. Desktop app: by hand
 
