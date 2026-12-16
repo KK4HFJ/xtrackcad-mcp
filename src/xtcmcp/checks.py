@@ -8,12 +8,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .benchwork import decks, to_line, within
 from .geometry import Line, bearing, crossing, dist, heading, point_to_segment, turn
 from .layout import APPROXIMATE, Layout, Route, Track
 from .stock import cut_length, facing, span, straight_run
 
 RULES_DIR = Path(__file__).parent / "rules"
 EPS = 1e-3
+HALF_GAUGE = 0.325                    # from the centerline to a rail, for On30 and HO
+DECK_STEP = 0.25                      # railhead this far outside a deck's heights still counts
 STEP = 0.05             # sampling step for fouling points, inches
 LONGEST_GAP = 36.0      # two open ends in line and this close are one gap, inches
 ANY_LENGTH = 0.5        # shortest side-by-side run worth reporting, inches
@@ -37,6 +40,8 @@ class Checker:
         self.role = {t.id: layout.role(t) for t in layout.tracks.values()}
         self.z = layout.elevations()
         self.routes = [r for t in layout.tracks.values() for r in t.routes]
+        self.decks = decks(layout)
+        self.no_deck: set[int] = set()
         self.mid = {id(r): self._middle(r) for r in self.routes}
 
     @staticmethod
@@ -48,12 +53,23 @@ class Checker:
     def run(self) -> dict:
         faults = [*self.radius(), *self.grade(), *self.runarounds(), *self.side_by_side(),
                   *self.overhead(), *self.walls(), *self.cut_pieces(), *self.open_ends()]
+        edges = list(self.benchwork()) if self.decks else []
+        faults += [f for warning, f in edges if not warning]
+        warnings = [f for warning, f in edges if warning]
         rough = sorted(t.id for t in self.layout.tracks.values() if t.kind in APPROXIMATE)
         notes = []
         if rough:
             notes.append(f"{len(rough)} easement, Bezier or turntable tracks were measured as "
                          "straight lines, so their radius was not checked")
+        if not self.decks:
+            notes.append("no benchwork is drawn, so the fascia and reach were not checked, and "
+                         "the walls were taken as the backdrop")
+        elif self.no_deck:
+            notes.append(f"{len(self.no_deck)} tracks are at a height that no deck carries, so "
+                         f"their fascia, backdrop and reach were not checked: "
+                         f"{sorted(self.no_deck)}")
         return {"rules": self.rules["name"], "ok": not faults, "faults": faults,
+                "warnings": warnings,
                 "notes": notes, "approximated_tracks": rough}
 
     # --- helpers -------------------------------------------------------------
@@ -319,21 +335,77 @@ class Checker:
         return a + (b - a) * (s / r.length if r.length else 0)
 
     def walls(self):
-        """Track outside the room, or with its roadbed touching the edge."""
-        need = self.rules["wall_distance"]
+        """Track outside the room or, where no benchwork is drawn, too near a wall."""
+        need = 0 if self.decks else self.rules["min_backdrop_in"]
         w, h = self.layout.room
         hits, at = [], {}
         for r in self.routes:
-            room, p = min((min(x, y, w - x, h - y), (x, y)) for x, y in r.points())
+            room, p = min((min(x, y, w - x, h - y) - HALF_GAUGE, (x, y)) for x, y in r.points())
             if room < need - EPS:
                 hits.append((r, room))
                 at[id(r)] = p
         for run in self._grouped(hits):
             r, worst = min(run, key=lambda x: x[1])
             where = (f"goes {-worst:.2f} in outside the room" if worst < 0 else
-                     f"is {worst:.2f} in from the edge of the room")
-            yield _fault("room", f"track {where}; its centerline must be {need:g} in inside",
+                     f"has a rail {worst:.2f} in from the wall")
+            yield _fault("room", f"track {where}; it must be {need:g} in or more",
                          [x[0].track.id for x in run], at[id(r)], worst, need)
+
+    def reach_limit(self, height: float) -> float:
+        """How far back a track may be at this railhead height, between the heights given."""
+        table = sorted(self.rules["max_reach_in"])
+        for (h1, r1), (h2, r2) in zip(table, table[1:]):
+            if height <= h2:
+                return r1 + (r2 - r1) * max(0.0, (height - h1) / (h2 - h1))
+        return table[-1][1]
+
+    def benchwork(self):
+        """Yield (is it a warning, fault) for track against its deck's front and back edges."""
+        front, back = self.rules["min_fascia_in"], self.rules["min_backdrop_in"]
+        found: dict[tuple, dict] = {}       # (rule, deck, access) -> route -> worst place
+
+        def note(key, r, excess, p, value, limit):
+            hits = found.setdefault(key, {})
+            if id(r) not in hits or excess > hits[id(r)][1]:
+                hits[id(r)] = (r, excess, p, value, limit)
+        for r in self.routes:
+            pts = r.points(1.0)
+            low, high = self._heights(r)
+            for i, p in enumerate(pts):
+                z = low + (high - low) * i / (len(pts) - 1)
+                here = [d for d in self.decks if d.low - DECK_STEP <= z <= d.high + DECK_STEP]
+                if not here:
+                    self.no_deck.add(r.track.id)
+                    continue
+                d = next((d for d in here if within(p, d.outline)), None)
+                if d is None:
+                    d = min(here, key=lambda d: to_line(p, [*d.outline, d.outline[0]]))
+                    past = to_line(p, [*d.outline, d.outline[0]]) + HALF_GAUGE
+                    note(("benchwork", d.name, None), r, past, p, -past, 0)
+                    continue
+                f, b = to_line(p, d.fascia), to_line(p, d.backdrop) - HALF_GAUGE
+                if f - HALF_GAUGE < front - EPS:
+                    note(("fascia", d.name, None), r, -f, p, f - HALF_GAUGE, front)
+                if b < back - EPS:
+                    note(("backdrop", d.name, None), r, -b, p, b, back)
+                limit = self.reach_limit(z)
+                if f + HALF_GAUGE > limit + EPS:
+                    note(("reach", d.name, d.spot(p)), r, f + HALF_GAUGE - limit, p,
+                         f + HALF_GAUGE, round(limit, 2))
+        for (rule, deck, spot), hits in found.items():
+            for run in self._grouped([(h[0], h[1]) for h in hits.values()]):
+                r = max(run, key=lambda x: x[1])[0]
+                _, _, p, value, limit = hits[id(r)]
+                text = {"benchwork": f"track is {-value:.2f} in off the {deck} deck",
+                        "fascia": f"near rail is {value:.2f} in from the {deck} deck's fascia; "
+                                  f"it needs {limit:g} in",
+                        "backdrop": f"far rail is {value:.2f} in from the {deck} deck's backdrop; "
+                                    f"it needs {limit:g} in",
+                        "reach": f"far rail is {value:.2f} in from the {deck} deck's fascia; "
+                                 f"the reach limit there is {limit:g} in"}[rule]
+                if spot:
+                    text = f"access opening ({spot}): {text}"
+                yield bool(spot), _fault(rule, text, [x[0].track.id for x in run], p, value, limit)
 
     def cut_pieces(self):
         if not self.rules["stock_pieces_only"]:

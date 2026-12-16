@@ -3,6 +3,7 @@ import math
 
 import pytest
 
+from xtcmcp.benchwork import add_access, decks, set_deck
 from xtcmcp.checks import check, load_rules, profile
 from xtcmcp.driver import XTrackCAD, missing_programs
 from xtcmcp.geometry import dist
@@ -82,12 +83,12 @@ def test_missing_piece_leaves_two_open_ends():
 def switching_layout(faulty: bool) -> Layout:
     """Run-around on a main line, a climb, a curve and a spur; faults can be switched on."""
     lay = new(260, 96)
-    # Main line through the run-around: #6 left turnout, straight, #6 right turnout backward.
+    # Main line through the run-around: #5 left turnout, straight, #5 right turnout backward.
     west = run(lay, ["44511"], x=12, y=40, angle=90)
     run(lay, ["44591"], at=(west[0], 1))                            # bumper
-    sw = lay.add_part("44135", join_track=west[0], join_endpoint=2)["track"]
-    e = run(lay, ["44584", "44511", "44512"] if faulty else ["44584", "44584"], at=(sw, 2))
-    ne = lay.add_part("44136", leg=2, join_track=e[0], join_endpoint=e[1])["track"]
+    sw = lay.add_part("44132", join_track=west[0], join_endpoint=2)["track"]
+    e = run(lay, ["44584", "44512", "44512"] if faulty else ["44584", "44584"], at=(sw, 2))
+    ne = lay.add_part("44133", leg=2, join_track=e[0], join_endpoint=e[1])["track"]
     # The run-around's length is the fault wanted, so only the other rules guide the search.
     got = close_gap(lay, (sw, 3), (ne, 3), "runaround", {**RULES, "runaround_clear": 0})
     assert got["closed"]
@@ -218,9 +219,9 @@ def test_xtrackcad_keeps_the_bridge_thickness(tmp_path):
 
 
 @pytest.mark.parametrize("x,y,angle,expect", [
-    (0.9, 50, 0, ["room"]), (1.0, 50, 0, []),               # along the west wall
-    (143.1, 50, 0, ["room"]), (143.0, 50, 0, []),           # east
-    (50, 0.9, 90, ["room"]), (50, 95.1, 90, ["room"]),      # south and north
+    (3.3, 50, 0, ["room"]), (3.33, 50, 0, []),              # along the west wall, 3 in to the rail
+    (140.7, 50, 0, ["room"]), (140.67, 50, 0, []),          # east
+    (50, 3.3, 90, ["room"]), (50, 92.7, 90, ["room"]),      # south and north
     (-5, 50, 0, ["room"]),                                  # wholly outside
     (20, 50, 270, ["room"])])                               # through the west wall
 def test_track_must_stay_in_the_room(x, y, angle, expect):
@@ -237,7 +238,84 @@ def test_a_curve_that_bulges_through_the_wall_is_found():
     lay = new()
     closed_run(lay, ["44519"] * 10, x=20, y=40, angle=270)
     (fault,) = check(lay)["faults"]
-    assert fault["rule"] == "room" and fault["value"] == pytest.approx(-6, abs=0.01)
+    assert fault["rule"] == "room" and fault["value"] == pytest.approx(-6.325, abs=0.01)
+
+
+# --- benchwork: fascia, backdrop and reach ------------------------------------
+def on_deck(deep, height, backdrop=0.0, rails=None, high=None):
+    """A straight track on a deck along the west wall; rails is its distance from the wall."""
+    lay = new()
+    first, _ = closed_run(lay, ["44511"] * 3, x=rails, y=30, angle=0)
+    lay.set_elevation(first, 1, height)
+    set_deck(lay, "lower", [(deep, 0), (deep, 96)], [(backdrop, 0), (backdrop, 96)], height, high)
+    return lay
+
+
+@pytest.mark.parametrize("near,expect", [(1.5, ["fascia"]), (2.5, [])])
+def test_near_rail_to_the_fascia(near, expect):
+    assert rules_hit(on_deck(20, 36, rails=20 - near - 0.325)) == expect
+
+
+@pytest.mark.parametrize("far,expect", [(2.5, ["backdrop"]), (3.1, [])])
+def test_far_rail_to_the_backdrop(far, expect):
+    assert rules_hit(on_deck(20, 36, backdrop=2, rails=2 + far + 0.325)) == expect
+
+
+@pytest.mark.parametrize("height,back,limit", [
+    (36, 26, 24), (36, 23.9, None), (50, 20, 19.33), (50, 19.3, None), (54, 18.1, 18),
+    (54, 17.9, None), (20, 24.1, 24), (60, 18.1, 18)])
+def test_reach_shrinks_as_the_deck_rises(height, back, limit):
+    lay = on_deck(40, height, rails=40 - back + 0.325)
+    faults = check(lay)["faults"]
+    assert [f["rule"] for f in faults] == (["reach"] if limit else [])
+    if limit:
+        assert faults[0]["limit"] == pytest.approx(limit, abs=0.01)
+        assert faults[0]["value"] == pytest.approx(back, abs=0.01)
+
+
+def test_an_access_opening_turns_a_reach_fault_into_a_warning():
+    lay = on_deck(40, 36, rails=40 - 26 + 0.325)
+    assert rules_hit(lay) == ["reach"]
+    add_access(lay, "lower", "reach-through opening", 8, 20, 12, 60)
+    report = check(lay)
+    assert report["ok"] and "access opening" in report["warnings"][0]["message"]
+    lay = on_deck(40, 36, rails=40 - 26 + 0.325)
+    add_access(lay, "lower", "removable scenery", 8, 20, 12, 15)    # covers only part of it
+    assert rules_hit(lay) == ["reach"] and len(check(lay)["warnings"]) == 1
+
+
+def test_an_opening_does_not_excuse_a_fascia_fault():
+    lay = on_deck(20, 36, rails=18.2)
+    add_access(lay, "lower", "reach-through opening", 0, 0, 20, 96)
+    assert rules_hit(lay) == ["fascia"]
+
+
+def test_track_off_the_deck_and_track_with_no_deck():
+    lay = on_deck(20, 36, rails=25)
+    (fault,) = check(lay)["faults"]
+    assert fault["rule"] == "benchwork" and fault["value"] == pytest.approx(-5.325, abs=0.01)
+    lay.set_elevation(min(lay.tracks), 1, 50)
+    assert rules_hit(lay) == [] and "no deck carries" in check(lay)["notes"][-1]
+
+
+def test_each_track_is_checked_against_its_own_deck():
+    lay = on_deck(20, 36, rails=10)
+    set_deck(lay, "upper", [(11, 0), (11, 96)], [(0, 0), (0, 96)], 54)      # right above
+    assert rules_hit(lay) == []
+    set_deck(lay, "lower", [(11, 0), (11, 96)], [(0, 96), (0, 0)], 36)      # replaced
+    assert rules_hit(lay) == ["fascia"] and len(decks(lay)) == 2
+
+
+@real
+def test_xtrackcad_keeps_the_benchwork(tmp_path):
+    lay = on_deck(40, 36, rails=14.325, high=54)
+    add_access(lay, "lower", "reach-through opening", 8, 20, 12, 60)
+    (tmp_path / "a.xtc").write_bytes(lay.doc.dump())
+    with XTrackCAD(tmp_path / "a.xtc", [on30_path()]) as x:
+        assert x.unexpected_windows() == []
+        x.resave(tmp_path / "b.xtc")
+    back = Layout(XtcFile.read(tmp_path / "b.xtc"), PARTS)
+    assert decks(back) == decks(lay) and check(back) == check(lay)
 
 
 # --- stock pieces only -------------------------------------------------------

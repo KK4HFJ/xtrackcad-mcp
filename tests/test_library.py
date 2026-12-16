@@ -11,6 +11,7 @@ from PIL import Image
 from test_mcp import server
 
 from xtcmcp.driver import XTrackCAD, missing_programs
+from xtcmcp.layout import Layout, load_library
 from xtcmcp.library import HO_NAMES, installed_files, on30_path, user_params
 
 SHARED = installed_files()
@@ -24,17 +25,47 @@ def command(folder, **env):
                           capture_output=True, text=True, timeout=60)
 
 
-def test_setup_library_changes_only_scale_and_title(tmp_path):
+def blocks(text):
+    """The library as {first line: the rest}, one entry for each part or heading."""
+    out, key = {}, None
+    for x in text[text.index("CONTENTS"):].splitlines():
+        if x[:1].isalpha():
+            out[key := x] = []
+        else:
+            out[key].append(x)
+    return out
+
+
+def test_setup_library_changes_only_scale_title_and_number_sixes(tmp_path):
     r = command(tmp_path)
     assert r.returncode == 0, r.stderr
-    made = tmp_path / "BachmannEZ-On30.xtp"
-    new = [x for x in made.read_text("utf-8").splitlines()]
-    body = new[next(i for i, x in enumerate(new) if x.startswith("CONTENTS")):]
-    old = HO.read_text("utf-8").splitlines()
-    changed = [(a, b) for a, b in zip(old, body, strict=True) if a != b]
-    assert len(changed) == 1 + sum(x.startswith("TURNOUT") for x in old)
-    for a, b in changed:
-        assert b in (a.replace("TURNOUT HO", "TURNOUT On30", 1), a + " (On30)")
+    new = blocks((tmp_path / "BachmannEZ-On30.xtp").read_text("utf-8"))
+    old = blocks(HO.read_text("utf-8"))
+    body = []
+    for (a, was), (b, now) in zip(old.items(), new.items(), strict=True):
+        assert b in (a, a.replace("TURNOUT HO", "TURNOUT On30", 1), a + " (On30)")
+        assert ("HO" in b.split('"')[0]) is False or not b.startswith("TURNOUT")
+        if was != now:
+            body.append(b.split("\t")[-1].strip('"'))
+    assert body == ["44135", "44136"]
+
+
+def test_number_six_turnouts_match_the_measurements():
+    parts = {p.number: p for p in load_library(on30_path())}
+    for number, side in (("44135", 1), ("44136", -1)):
+        ends = parts[number].ends
+        assert ends[1].pos == (15.5, 0)
+        assert ends[2].pos == pytest.approx((15.468, side * 2.10))
+        lay = Layout.new("x", 96, 48, list(parts.values()))
+        t = lay.add_part(number, x=10, y=20, angle=90)["track"]
+        (through, off) = lay.track(t).routes
+        assert (through.a, through.b, off.a, off.b) == (0, 1, 0, 2)
+        for p, q in zip(off.segs, off.segs[1:]):                # no gaps or kinks inside
+            assert p.b == pytest.approx(q.a, abs=1e-4)
+        c = lay.add_part("44530", leg=1 if side > 0 else 2, join_track=t, join_endpoint=3)["track"]
+        end = lay.end(c, 2 if side > 0 else 1)
+        assert abs(end.pos[1] - 20) == pytest.approx(2.375, abs=0.03)
+        assert end.pos[0] - 25.5 == pytest.approx(3 + 3 / 32, abs=0.03)
 
 
 def test_running_it_twice_changes_nothing(tmp_path):

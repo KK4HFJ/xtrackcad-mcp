@@ -102,21 +102,29 @@ The included rule set, `cmt`, is for the Chilkoot Mining & Timber, an On30 railr
 | Run-around length between fouling points | 42 in or more |
 | Clearance under a crossing track, from the lower railhead to the underside of its deck | 4 in or more |
 | Centers of parallel straight tracks | 3 in or more |
-| Track centerline to the edge of the room | 1 in or more |
+| Near rail to the fascia (front edge of the deck) | 2 in or more |
+| Far rail to the backdrop (or to the wall, if no benchwork is drawn) | 3 in or more |
+| Reach, from the fascia to the far rail of the farthest track | 24 in at 36 in railhead, down to 18 in at 54 in |
 | Pieces | Stock only; a gap that needs a cut piece is a fault, with its length |
 | Open endpoints | Reported, unless cassette or bumper |
 
 A track's role comes from the name of its XTrackCAD layer: Main, Climb, Spur, Siding, Run-around,
 Loop, Industry or Cassette. Anything else counts as main.
 
+`set_benchwork` draws a deck's front and back edges, and `mark_access` marks a reach-through opening or
+removable scenery, where too long a reach is a warning instead of a fault. Both are kept as drawn lines
+on layers such as "Benchwork lower fascia (36 in)", so XTrackCAD shows and saves them. Fascia and reach
+are only checked where benchwork is drawn.
+
 To use your own standards, copy `src/xtcmcp/rules/cmt.json` to a new name in the same folder, edit
 it, and pass that name to `check_layout`.
 
 ## Limits
 
-- The turnout dimensions are XTrackCAD's, and its #6 turnouts (44135, 44136) look wrong: 11.5 in long,
-  where owners who have measured them say 15.5 in. Don't buy or cut to a plan that uses them until
-  you have checked a real one. The other turnouts have not been measured either.
+- XTrackCAD draws the #6 turnouts (44135, 44136) 11.5 in long, but owners measure 15.5 in, so
+  `setup-library` redraws them. Where the diverging end sits comes from one owner's measurements.
+  Check a real one before you buy or cut to a plan. The other turnouts are XTrackCAD's, unmeasured.
+- If you ran `setup-library` before this fix, run it again. Plans already saved keep the old, short #6 turnouts, so lay them out again.
 - A fouling point is where track centers are 3 in apart (`fouling_distance` in the rules).
 - An upper deck is taken as 5 in thick, from its railhead to the bottom of its benchwork, so
   stacked decks need 9 in railhead to railhead (`deck_thickness_in` in the rules). For a bridge,

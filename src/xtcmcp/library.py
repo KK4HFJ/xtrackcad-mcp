@@ -5,6 +5,7 @@ library from the HO one in the user's own XTrackCAD installation.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -20,10 +21,19 @@ NO_LIBRARY = ("the On30 E-Z Track library has not been made yet; run "
 NOTICE = """\
 # Bachmann E-Z Track for On30, made by xtrackcad-mcp setup-library.
 # Modified copy of "{source}" from XTrackCAD: the scale was changed from HO to On30
-# and the title was changed to match. Nothing else was changed.
+# and the title was changed to match. The #6 turnouts (44135 and 44136) were also redrawn
+# 15.5 in long instead of 11.5, from owners' measurements. Nothing else was changed.
 # XTrackCAD is free software under the GNU General Public License, version 2 or later, and
 # so is this file: <https://www.gnu.org/licenses/old-licenses/gpl-2.0.html>.
 """
+
+
+# The #6 turnouts. XTrackCAD draws them 11.5 in long; owners measure 15.5 in on the straight.
+# An owner also found that an 18 in radius, 10 degree curve on the diverging leg ends 2 3/8 in
+# from the main's center and 3 3/32 in past the turnout, which puts the diverging end here.
+# The angle and the radius are XTrackCAD's. See the Bachmann forum, messages 251851 and 67052.
+NO6_LENGTH, NO6_END, NO6_ANGLE, NO6_RADIUS = 15.5, (15.468, 2.10), 9.594, 34.905365
+NO6 = {"44135": 1, "44136": -1}         # left and right
 
 
 class LibraryError(RuntimeError):
@@ -67,10 +77,40 @@ def on30_path() -> Path:
     return user_params() / f"{ON30_NAME}.xtp"
 
 
+def number_six(side: int) -> str:
+    """The body of a #6 turnout; side is 1 for left, -1 for right."""
+    r, (ex, ey), a = NO6_RADIUS, NO6_END, math.radians(NO6_ANGLE)
+    sin, cos, bed, road = math.sin(a), math.cos(a), 0.984375, "11579568 0.053333"
+    # Where the curve starts, so that it runs out along the line to the diverging end.
+    start = ex - (ey - r * (1 - cos)) * cos / sin - r * sin
+    x, y = start + r * sin, r * (1 - cos)
+    first = 180 - NO6_ANGLE if side > 0 else 0
+
+    def line(kind, *v):
+        return f"\t{kind} " + " ".join(f"{n:.6f}" for n in v)
+    return "\n".join([
+        '\tP "Normal" 1 2', '\tP "Reverse" 1 3 4',
+        line("E", 0, 0, 270), line("E", NO6_LENGTH, 0, 90),
+        line("E", ex, side * ey, 90 - side * NO6_ANGLE),
+        line("S 0 0", 0, 0, start, 0), line("S 0 0", start, 0, NO6_LENGTH, 0),
+        line("C 0 0", -side * r, start, side * r, first, NO6_ANGLE),
+        line("S 0 0", x, side * y, ex, side * ey),
+        line(f"L {road}", 0, -side * bed, NO6_LENGTH, -side * bed),
+        line(f"L {road}", 0, side * bed, start, side * bed),
+        line(f"A {road}", r - bed, start, side * r, first, NO6_ANGLE),
+        line(f"L {road}", x - bed * sin, side * (y + bed * cos),
+             ex - bed * sin, side * (ey + bed * cos)), "\tEND"])
+
+
 def to_on30(text: str, source: str) -> str:
     text, parts = re.subn(r"^TURNOUT HO(?=\s)", "TURNOUT On30", text, flags=re.M)
     text, titles = re.subn(r"^CONTENTS (.*\S)", r"CONTENTS \1 (On30)", text, count=1, flags=re.M)
-    if not parts or not titles:
+    fixed = 0
+    for number, side in NO6.items():
+        text, n = re.subn(rf'^(TURNOUT On30 +"[^"\n]*\t{number}".*)\n(?:\t.*\n)*?\tEND$',
+                          lambda m, s=side: m[1] + "\n" + number_six(s), text, flags=re.M)
+        fixed += n
+    if not parts or not titles or fixed != len(NO6):
         raise LibraryError(f"{source} does not look like the HO E-Z Track library")
     return NOTICE.format(source=source) + text
 

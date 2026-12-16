@@ -15,7 +15,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import checks, stock
+from . import benchwork, checks, stock
 from .driver import XTrackCAD, library_contents, missing_programs
 from .layout import ROLES, Layout, LayoutError, load_library
 from .library import (NO_LIBRARY, ON30_NAME, LibraryError, installed_files, on30_path,
@@ -266,6 +266,39 @@ def set_deck_thickness(track: int, thickness: float | None = None) -> dict:
     return after(current().set_deck(track, thickness))
 
 
+@tool
+def set_benchwork(deck: str, railhead: float, fascia: list[list[float]],
+                  backdrop: list[list[float]], railhead_to: float | None = None) -> dict:
+    """Draw a deck's front edge (fascia) and back edge (backdrop), each a list of [x, y] points.
+
+    Track is checked against the deck that carries its railhead height: `railhead`, or from
+    `railhead` up to `railhead_to` for a deck that climbs. Calling it again for the same deck
+    replaces its edges and removes its access spots. They are saved with the layout.
+    """
+    benchwork.set_deck(current(), deck, fascia, backdrop, railhead, railhead_to)
+    return {"benchwork": describe_decks()}
+
+
+@tool
+def mark_access(deck: str, x: float, y: float, width: float, depth: float,
+                kind: str = benchwork.KINDS[0]) -> dict:
+    """Mark a spot on a deck where track can be reached another way than over the fascia.
+
+    The spot is a rectangle: x, y is its southwest corner, width runs east and depth north.
+    kind is "reach-through opening" or "removable scenery". Track inside it that is too far
+    from the fascia is then a warning, not a fault.
+    """
+    benchwork.add_access(current(), deck, kind, x, y, width, depth)
+    return {"benchwork": describe_decks()}
+
+
+def describe_decks() -> list[dict]:
+    return [{"deck": d.name, "railhead": [d.low, d.high], "fascia": d.fascia,
+             "backdrop": d.backdrop,
+             "access": [{"kind": k, "outline": s} for k, s in d.access]}
+            for d in benchwork.decks(current())]
+
+
 def describe_current() -> dict:
     lay = current()
     length: dict[str, float] = {}
@@ -287,6 +320,7 @@ def describe_current() -> dict:
             "libraries": [library_contents(p) for p in State.libraries],
             "track_count": len(tracks), "length_by_role": length,
             "track_area": [round(v, 3) for v in box] if box else None,
+            "benchwork": describe_decks(),
             "tracks": tracks, "open_endpoints": lay.open_ends()}
 
 
@@ -298,7 +332,10 @@ def describe() -> dict:
 
 @tool
 def check_layout(rules: str = "cmt") -> dict:
-    """Check the open layout against a rule set. `cmt` is the Chilkoot Mining & Timber."""
+    """Check the open layout against a rule set. `cmt` is the Chilkoot Mining & Timber.
+
+    Fascia, backdrop and reach are checked once set_benchwork has drawn the decks.
+    """
     return checks.check(current(), rules)
 
 
