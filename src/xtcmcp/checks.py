@@ -47,7 +47,7 @@ class Checker:
 
     def run(self) -> dict:
         faults = [*self.radius(), *self.grade(), *self.runarounds(), *self.side_by_side(),
-                  *self.overhead(), *self.cut_pieces(), *self.open_ends()]
+                  *self.overhead(), *self.walls(), *self.cut_pieces(), *self.open_ends()]
         rough = sorted(t.id for t in self.layout.tracks.values() if t.kind in APPROXIMATE)
         notes = []
         if rough:
@@ -317,6 +317,23 @@ class Checker:
     def _height_at(self, r: Route, s: float) -> float:
         a, b = self._heights(r)
         return a + (b - a) * (s / r.length if r.length else 0)
+
+    def walls(self):
+        """Track outside the room, or with its roadbed touching the edge."""
+        need = self.rules["wall_distance"]
+        w, h = self.layout.room
+        hits, at = [], {}
+        for r in self.routes:
+            room, p = min((min(x, y, w - x, h - y), (x, y)) for x, y in r.points())
+            if room < need - EPS:
+                hits.append((r, room))
+                at[id(r)] = p
+        for run in self._grouped(hits):
+            r, worst = min(run, key=lambda x: x[1])
+            where = (f"goes {-worst:.2f} in outside the room" if worst < 0 else
+                     f"is {worst:.2f} in from the edge of the room")
+            yield _fault("room", f"track {where}; its centerline must be {need:g} in inside",
+                         [x[0].track.id for x in run], at[id(r)], worst, need)
 
     def cut_pieces(self):
         if not self.rules["stock_pieces_only"]:

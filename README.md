@@ -102,6 +102,7 @@ The included rule set, `cmt`, is for the Chilkoot Mining & Timber, an On30 railr
 | Run-around length between fouling points | 42 in or more |
 | Clearance under a crossing track, from the lower railhead to the underside of its deck | 4 in or more |
 | Centers of parallel straight tracks | 3 in or more |
+| Track centerline to the edge of the room | 1 in or more |
 | Pieces | Stock only; a gap that needs a cut piece is a fault, with its length |
 | Open endpoints | Reported, unless cassette or bumper |
 
@@ -113,7 +114,9 @@ it, and pass that name to `check_layout`.
 
 ## Limits
 
-- The turnout dimensions are XTrackCAD's. They have not been measured against real pieces.
+- The turnout dimensions are XTrackCAD's, and its #6 turnouts (44135, 44136) look wrong: 11.5 in long,
+  where owners who have measured them say 15.5 in. Don't buy or cut to a plan that uses them until
+  you have checked a real one. The other turnouts have not been measured either.
 - A fouling point is where track centers are 3 in apart (`fouling_distance` in the rules).
 - An upper deck is taken as 5 in thick, from its railhead to the bottom of its benchwork, so
   stacked decks need 9 in railhead to railhead (`deck_thickness_in` in the rules). For a bridge,

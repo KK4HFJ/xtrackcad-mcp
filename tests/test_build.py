@@ -217,6 +217,29 @@ def test_xtrackcad_keeps_the_bridge_thickness(tmp_path):
     assert back.deck(back.track(above)) == 1.5 and rules_hit(back) == []
 
 
+@pytest.mark.parametrize("x,y,angle,expect", [
+    (0.9, 50, 0, ["room"]), (1.0, 50, 0, []),               # along the west wall
+    (143.1, 50, 0, ["room"]), (143.0, 50, 0, []),           # east
+    (50, 0.9, 90, ["room"]), (50, 95.1, 90, ["room"]),      # south and north
+    (-5, 50, 0, ["room"]),                                  # wholly outside
+    (20, 50, 270, ["room"])])                               # through the west wall
+def test_track_must_stay_in_the_room(x, y, angle, expect):
+    lay = new()
+    closed_run(lay, ["44511"] * 3, x=x, y=y, angle=angle)
+    faults = check(lay)["faults"]
+    assert [f["rule"] for f in faults] == expect            # one fault for the whole run
+
+
+def test_a_curve_that_bulges_through_the_wall_is_found():
+    lay = new()                                             # both ends are inside the room
+    closed_run(lay, ["44519"] * 10, x=30, y=40, angle=270)
+    assert rules_hit(lay) == []
+    lay = new()
+    closed_run(lay, ["44519"] * 10, x=20, y=40, angle=270)
+    (fault,) = check(lay)["faults"]
+    assert fault["rule"] == "room" and fault["value"] == pytest.approx(-6, abs=0.01)
+
+
 # --- stock pieces only -------------------------------------------------------
 def two_ends(gap, aside=0.0, turned=0.0):
     """Two bumper-ended straights facing each other across a gap."""
