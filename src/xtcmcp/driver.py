@@ -47,7 +47,8 @@ def library_contents(path: Path) -> str:
 class XTrackCAD:
     """One XTrackCAD process working on a copy of a layout."""
 
-    def __init__(self, layout, libraries=None, scale="On30", size=(1600, 1100)):
+    def __init__(self, layout, libraries=None, scale="On30", size=(1600, 1100),
+                 dpi: float = 10):
         if not xtrackcad():
             raise DriverError(NOT_INSTALLED)
         gone = missing_programs()
@@ -58,7 +59,7 @@ class XTrackCAD:
             libraries = [on30_path()] if on30_path().is_file() else []
         self.source = Path(layout).resolve()
         self.libraries = [Path(p).resolve() for p in libraries]
-        self.scale, self.size = scale, size
+        self.scale, self.size, self.dpi = scale, size, dpi
         self.procs: list[subprocess.Popen] = []
 
     def __enter__(self):
@@ -77,8 +78,9 @@ class XTrackCAD:
         home = self.tmp / "home"
         (home / ".local/share").mkdir(parents=True)
         (home / ".xtrkcad").mkdir()
-        # An existing settings file also makes XTrackCAD use inches, not the locale's units.
-        rc = ["misc.firstrun: 0", f"misc.scale: {self.scale}", "misc.version: 5.3.0GA"]
+        # pref-units 0 is English: inches, whatever the locale. Density is the export's dpi.
+        rc = ["misc.firstrun: 0", f"misc.scale: {self.scale}", "misc.version: 5.3.0GA",
+              "DialogItem.pref-units: 0", f"DialogItem.outputbitmap-density: {self.dpi:g}"]
         for i, lib in enumerate(self.libraries, 1):
             name = library_contents(lib)
             rc += [f"Parameter File Names.File{i}: {name}", f"Parameter File Map.{name}: {lib}"]
@@ -173,18 +175,13 @@ class XTrackCAD:
                        stdin=subprocess.DEVNULL)
 
     # --- jobs ----------------------------------------------------------------
-    def export_bitmap(self, out, dpi: float | None = None):
+    def export_bitmap(self, out):
+        """Export the layout as a PNG at self.dpi pixels per inch."""
         out = Path(out).resolve()
         out.unlink(missing_ok=True)
         self.key(self.main, "ctrl+shift+q")
         dialog = self.wait_window("^Export to bitmap$")
         time.sleep(0.5)
-        if dpi:
-            self.xdo("mousemove", "--window", dialog.id, 130, 119, "click", "--repeat", 2, 1)
-            self.xdo("key", "ctrl+a")
-            self.xdo("type", "--delay", 30, f"{dpi:g}")
-            self.xdo("key", "Tab")
-            time.sleep(0.5)
         self.click(dialog, 333, 30)
         chooser = self.wait_window("^Save Bitmap$")
         self.xdo("windowfocus", "--sync", chooser.id)

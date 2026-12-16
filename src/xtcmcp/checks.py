@@ -10,10 +10,12 @@ from pathlib import Path
 
 from .geometry import Line, bearing, crossing, dist, heading, point_to_segment, turn
 from .layout import APPROXIMATE, Layout, Route, Track
+from .stock import cut_length, facing, span, straight_run
 
 RULES_DIR = Path(__file__).parent / "rules"
 EPS = 1e-3
 STEP = 0.05             # sampling step for fouling points, inches
+LONGEST_GAP = 36.0      # two open ends in line and this close are one gap, inches
 ANY_LENGTH = 0.5        # shortest side-by-side run worth reporting, inches
 
 
@@ -45,7 +47,7 @@ class Checker:
 
     def run(self) -> dict:
         faults = [*self.radius(), *self.grade(), *self.runarounds(), *self.side_by_side(),
-                  *self.overhead(), *self.open_ends()]
+                  *self.overhead(), *self.cut_pieces(), *self.open_ends()]
         rough = sorted(t.id for t in self.layout.tracks.values() if t.kind in APPROXIMATE)
         notes = []
         if rough:
@@ -219,7 +221,8 @@ class Checker:
                     yield a[4], b[4]
 
     def side_by_side(self):
-        need, clear = self.rules["track_centers"], self.rules["overhead_clearance"]
+        need = self.rules["track_centers"]
+        clear = self.rules["overhead_clearance"] + self.rules["deck_thickness_in"]
         hits = []
         for p, q in self._pairs(need):
             for s in (x for x in p.segs if isinstance(x, Line)):
@@ -273,7 +276,8 @@ class Checker:
         return max(a[0] - b[1], b[0] - a[1], 0.0)
 
     def overhead(self):
-        need = self.rules["overhead_clearance"]
+        """Clearance from the lower railhead to the underside of what carries the upper track."""
+        need, deck = self.rules["overhead_clearance"], self.rules["deck_thickness_in"]
         seen = []
         for p, q in self._pairs(0.0):
             if self._touch(p, q) and any(self.layout.mate(p.track, i) for i in (p.a, p.b)):
@@ -288,12 +292,14 @@ class Checker:
                         at = (a1[0] + hit[0] * (a2[0] - a1[0]), a1[1] + hit[0] * (a2[1] - a1[1]))
                         za = self._height_at(p, da + hit[0] * dist(a1, a2))
                         zb = self._height_at(q, db + hit[1] * dist(b1, b2))
-                        gap = abs(za - zb)
+                        rails = abs(za - zb)
+                        gap = max(0.0, rails - deck)
                         if gap < need - EPS and all(dist(at, s) > 1 for s in seen):
                             seen.append(at)
                             yield _fault("overhead clearance",
-                                         f"tracks cross with {gap:.2f} in between railheads; "
-                                         f"they need {need:g} in",
+                                         f"{gap:.2f} in clear under the upper track "
+                                         f"({rails:.2f} in railhead to railhead, less {deck:g} "
+                                         f"in of deck); it needs {need:g} in",
                                          [p.track.id, q.track.id], at, gap, need)
                         done = True
                         break
@@ -306,14 +312,59 @@ class Checker:
         a, b = self._heights(r)
         return a + (b - a) * (s / r.length if r.length else 0)
 
-    def open_ends(self):
-        for e in self.layout.open_ends():
-            if e["role"] in self.rules["open_end_roles"]:
+    def cut_pieces(self):
+        if not self.rules["stock_pieces_only"]:
+            return
+        for t in self.layout.tracks.values():
+            if t.kind in ("TURNOUT", "TURNTABLE") or not t.routes:
                 continue
-            if any(w in e["part"].lower() for w in self.rules["closed_end_parts"]):
+            r = t.routes[0]
+            curve = f", {r.min_radius:g} in radius" if r.min_radius else ""
+            yield _fault("cut piece", f"needs a cut piece, {r.length:.2f} in{curve}", [t.id],
+                         self.mid[id(r)], r.length, 0)
+
+    def _loose(self):
+        for e in self.layout.open_ends():
+            if (e["role"] not in self.rules["open_end_roles"] and
+                    not any(w in e["part"].lower() for w in self.rules["closed_end_parts"])):
+                yield e
+
+    def open_ends(self):
+        loose = list(self._loose())
+        paired = set()
+        if self.rules["stock_pieces_only"]:     # two ends in line are one gap, not two faults
+            pairs = []
+            for i, e in enumerate(loose):
+                for f in loose[i + 1:]:
+                    a, b = (e["track"], e["endpoint"]), (f["track"], f["endpoint"])
+                    gap = facing(self.layout.end(*a), self.layout.end(*b))
+                    if gap is not None and gap <= LONGEST_GAP:
+                        pairs.append((gap, a, b))
+            for _, a, b in sorted(pairs):
+                if a not in paired and b not in paired:
+                    paired |= {a, b}
+                    yield stock_fault(self.layout, a, b)
+        for e in loose:
+            if (e["track"], e["endpoint"]) in paired:
                 continue
             yield _fault("open end", f"endpoint {e['endpoint']} of track {e['track']} is not "
                          "joined to anything", [e["track"]], (e["x"], e["y"]), 0, 0)
+
+
+def stock_fault(layout: Layout, a: tuple[int, int], b: tuple[int, int]) -> dict:
+    """The fault for a gap between two open endpoints, each (track, endpoint from 1)."""
+    p, q = layout.end(*a), layout.end(*b)
+    at = ((p.pos[0] + q.pos[0]) / 2, (p.pos[1] + q.pos[1]) / 2)
+    gap = facing(p, q)
+    if gap is None:
+        return _fault("gap", f"no stock pieces were found to close the {span(p, q):.2f} in between "
+                      f"track {a[0]} and track {b[0]}", [a[0], b[0]], at, span(p, q), 0)
+    run = straight_run(layout.parts, gap)
+    if run:
+        return _fault("gap", f"{gap:.2f} in gap; stock pieces close it: "
+                      + ", ".join(m.part.description for m in run), [a[0], b[0]], at, gap, 0)
+    cut = cut_length(layout.parts, gap)
+    return _fault("cut piece", f"needs a cut piece, {cut:.2f} in", [a[0], b[0]], at, cut, 0)
 
 
 def check(layout: Layout, rules: dict | str = "cmt") -> dict:

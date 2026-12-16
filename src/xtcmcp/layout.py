@@ -389,10 +389,10 @@ class Layout:
                and len(r.head) > 1 and r.head[1].isdigit()]
         return max([0, *ids, *self.tracks]) + 1
 
-    def add_part(self, query: str, leg=1, role="main", join_track=None, join_endpoint=None,
+    def add_part(self, query: "str | Part", leg=1, role="main", join_track=None, join_endpoint=None,
                  x=None, y=None, angle=None) -> dict:
         self._editable()
-        part = find_part(self.parts, query)
+        part = query if isinstance(query, Part) else find_part(self.parts, query)
         if not 1 <= leg <= len(part.ends):
             raise LayoutError(f"{part.description} has endpoints 1 to {len(part.ends)}, not {leg}")
         pos, away = self._target(join_track, join_endpoint, x, y, angle)

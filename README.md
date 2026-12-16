@@ -70,7 +70,8 @@ Layouts are saved in `~/xtrackcad-layouts`. Set `XTCMCP_DIR` to use another fold
 | `list_parts` | Search a parts library and list the other libraries |
 | `new_layout`, `open_layout`, `save_layout` | Start, open and save. Only `save_layout` writes to disk |
 | `add_part` | Add a part, joined to an open endpoint or placed at x, y and angle |
-| `add_cut_track` | Add a straight or curve cut to length, for gaps no part fills |
+| `add_cut_track` | Add a straight or curve cut to length, for railroads that allow cut pieces |
+| `close_gap` | Join two open endpoints with stock pieces only, or say what cut piece is needed |
 | `remove_track`, `set_elevation` | Change what is there |
 | `describe` | Every track, joint, height and open endpoint |
 | `check_layout` | Check the plan against a rule set |
@@ -98,8 +99,9 @@ The included rule set, `cmt`, is for the Chilkoot Mining & Timber, an On30 railr
 | Grade, plus 32 / radius on curves | 3.5% or less |
 | Spurs and industry tracks | Level |
 | Run-around length between fouling points | 42 in or more |
-| Height between crossing tracks | 4 in or more |
+| Clearance under a crossing track, from the lower railhead to the underside of its deck | 4 in or more |
 | Centers of parallel straight tracks | 3 in or more |
+| Pieces | Stock only; a gap that needs a cut piece is a fault, with its length |
 | Open endpoints | Reported, unless cassette or bumper |
 
 A track's role comes from the name of its XTrackCAD layer: Main, Climb, Spur, Siding, Run-around,
@@ -111,10 +113,11 @@ it, and pass that name to `check_layout`.
 ## Limits
 
 - The turnout dimensions are XTrackCAD's. They have not been measured against real pieces.
-- A fouling point is where track centers are 2.5 in apart. That is this project's assumption; change
-  `fouling_distance` in the rules if your equipment needs more.
-- Overhead clearance is measured from railhead to railhead, so allow for the thickness of the
-  upper track's deck.
+- A fouling point is where track centers are 3 in apart (`fouling_distance` in the rules).
+- The deck under an upper track is taken as 1 in thick, from its railhead to the bottom of its
+  benchwork, roadbed included. Measure yours and set `deck_thickness_in` in the rules.
+- `close_gap` tries up to three pieces from each side with a straight run between them. A gap it
+  can't close may still have a longer solution. Joints may be off by 0.01 in and 1 degree.
 - Easements, Bezier curves and turntables are treated as straight lines, and their radius is not
   checked. `check_layout` says when a plan has any.
 - Where track branches between two heights you have set, the heights in between can differ from

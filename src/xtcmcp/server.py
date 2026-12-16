@@ -15,7 +15,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import checks
+from . import checks, stock
 from .driver import XTrackCAD, library_contents, missing_programs
 from .layout import ROLES, Layout, LayoutError, load_library
 from .library import (NO_LIBRARY, ON30_NAME, LibraryError, installed_files, on30_path,
@@ -34,7 +34,8 @@ join_track and join_endpoint. `leg` picks which endpoint of the new part goes th
 turnout, 1 is the points end, 2 the straight leg, 3 the diverging leg.
 Each track has a role, which decides the rules it is checked against: {', '.join(ROLES)}.
 Any endpoint that lands within 0.01 in of another open one is joined to it automatically;
-near_misses lists ones that came close. Nothing is written to disk until save_layout."""
+near_misses lists ones that came close. To meet an existing endpoint,
+use close_gap, which finds stock pieces that fit. Nothing is written to disk until save_layout."""
 
 mcp = MCPServer("xtrackcad", instructions=INSTRUCTIONS)
 
@@ -112,12 +113,12 @@ def after(result: dict) -> dict:
     return {**result, "open_endpoints": current().open_ends()}
 
 
-def in_xtrackcad(job):
+def in_xtrackcad(job, dpi: float = 10):
     """Run job(app) on the open layout in the real XTrackCAD."""
     with tempfile.TemporaryDirectory(prefix="xtcmcp-") as d:
         path = Path(d) / "layout.xtc"
         path.write_bytes(current().doc.dump())
-        with XTrackCAD(path, State.libraries, current().scale) as app:
+        with XTrackCAD(path, State.libraries, current().scale, dpi=dpi) as app:
             return job(app, Path(d))
 
 
@@ -215,12 +216,28 @@ def add_cut_track(length: float, radius: float | None = None, direction: str = "
                   role: str = "main", join_track: int | None = None,
                   join_endpoint: int | None = None, x: float | None = None,
                   y: float | None = None, angle: float | None = None) -> dict:
-    """Add a piece cut to length, straight or curved, for gaps no library part fills.
+    """Add a piece cut to length, straight or curved. Use close_gap first.
 
-    parts_list reports these separately, because they can't be bought as they are.
+    A railroad that uses stock pieces only, such as `cmt`, counts each cut piece as a fault.
+    parts_list reports them separately, because they can't be bought as they are.
     """
     return after(current().add_cut_track(length, radius, direction, role, join_track,
                                          join_endpoint, x, y, angle))
+
+
+@tool
+def close_gap(from_track: int, from_endpoint: int, to_track: int, to_endpoint: int,
+              role: str = "main", turnouts: bool = False, rules: str = "cmt",
+              add: bool = True) -> dict:
+    """Join two open endpoints using stock pieces only: straights and curves, within 0.01 in.
+
+    Of the ways it finds, it adds the one that breaks fewest rules, then the one with
+    fewest pieces and least bending. turnouts=true lets it use turnouts too, whose other leg is left open. add=false
+    only reports. If nothing fits, the layout is left as it was and the fault says why, such
+    as "needs a cut piece, 0.55 in": move one side by a stock length and try again.
+    """
+    return after(stock.close_gap(current(), (from_track, from_endpoint), (to_track, to_endpoint),
+                                 role, checks.load_rules(rules), turnouts, add))
 
 
 @tool
@@ -305,9 +322,9 @@ def xtrackcad_screenshot(dpi: float = 10):
         seen = app.unexpected_windows()
         if seen:
             raise LayoutError(f"XTrackCAD showed {', '.join(seen)} on opening the layout")
-        app.export_bitmap(folder / "out.png", dpi)
+        app.export_bitmap(folder / "out.png")
         return (folder / "out.png").read_bytes()
-    return Image(data=in_xtrackcad(job), format="png")
+    return Image(data=in_xtrackcad(job, dpi), format="png")
 
 
 def main():

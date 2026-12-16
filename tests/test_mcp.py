@@ -77,7 +77,10 @@ def agreement(a: bytes, b: bytes) -> tuple[float, float]:
     return share(p, q), share(q, p)
 
 
-async def build_junction(t: Tools, length_of_siding=2):
+BETWEEN = ("44584", "44511", "44511", "44514", "44592D")      # 59.5 in
+
+
+async def build_junction(t: Tools, between=BETWEEN):
     """Chilkoot Junction: main, run-around, interchange, engine house spur and depot track."""
     await t("new_layout", title="Chilkoot Junction", width=240, height=48)
     first = (await t("add_part", part="44511", role="cassette", x=12, y=24, angle=90))["track"]
@@ -88,24 +91,14 @@ async def build_junction(t: Tools, length_of_siding=2):
     end = await t.lay((inter, 3), "44511", role="siding")
     await t.lay(end, "44511", role="cassette")
     at = await t.lay((inter, 1), "44511")
-    # Run-around between two #5s, built from both ends toward the middle. The 22 in 11.25
-    # degree curve turns back all but 0.29 of the turnout's 11.54 degrees, so the halves meet
-    # with a 0.57 degree kink, which a rail joint takes up.
+    # Run-around between two #5s: lay the main between them, then close the other side.
     west = (await t("add_part", part="44132", join_track=at[0], join_endpoint=at[1]))["track"]
-    straight = ["44511"] * length_of_siding
-    mid = await t.lay((west, 3), "44512", "44513", "44532", *straight, role="runaround")
-    d = {x["track"]: x for x in (await t("describe"))["tracks"]}
-    middle, start = d[mid[0]]["endpoints"][mid[1] - 1], d[west]["endpoints"][0]
-    east = (await t("add_part", part="44133", x=2 * middle["x"] - start["x"], y=24,
-                    angle=270))["track"]
-    await t.lay((east, 3), "44512", "44513", ("44532", 2), *straight, role="runaround")
-    d = {x["track"]: x for x in (await t("describe"))["tracks"]}
-    assert d[mid[0]]["endpoints"][mid[1] - 1]["joined_to"] is not None
-    ends = {(e["track"], e["endpoint"]): e for e in (await t("describe"))["open_endpoints"]}
-    gap = ends[east, 2]["x"] - ends[west, 2]["x"]
-    at = await t.lay((west, 2), *["44511"] * int(gap // 9))
-    cut = await t("add_cut_track", length=gap % 9, join_track=at[0], join_endpoint=at[1])
-    assert east in cut["changed"], cut
+    at = await t.lay((west, 2), *between)
+    east = (await t("add_part", part="44133", leg=2, join_track=at[0],
+                    join_endpoint=at[1]))["track"]
+    got = await t("close_gap", from_track=west, from_endpoint=3, to_track=east, to_endpoint=3,
+                  role="runaround")
+    assert got["closed"], got
     # Engine house spur, then the depot track beside the main.
     at = await t.lay((east, 1), "44511")
     sw = (await t("add_part", part="44135", join_track=at[0], join_endpoint=at[1]))["track"]
@@ -128,7 +121,7 @@ def test_chilkoot_junction_passes_the_rules(tmp_path):
             counts = {p["part"]: p["count"] for p in parts["parts"]}
             assert counts["#5 Left Turnout"] + counts["#5 Right Turnout"] == 3
             assert counts["#6 Left Turnout"] + counts["#6 Right Turnout"] == 2
-            assert len(parts["cut_pieces"]) == 1
+            assert parts["cut_pieces"] == []         # stock pieces only
             OUT.mkdir(exist_ok=True)
             (OUT / "junction-render.png").write_bytes(await t("render"))
             (OUT / "junction-parts.json").write_text(json.dumps(parts, indent=1))
@@ -144,7 +137,7 @@ def test_chilkoot_junction_passes_the_rules(tmp_path):
 def test_a_short_runaround_is_reported(tmp_path):
     async def go():
         async with server(tmp_path) as t:
-            await build_junction(t, length_of_siding=1)
+            await build_junction(t, between=("44584", "44511", "44512"))
             got = await t("check_layout")
             assert [f["rule"] for f in got["faults"]] == ["run-around"]
     asyncio.run(go())
@@ -191,12 +184,32 @@ def test_tools_offered(tmp_path):
             names = {x.name for x in (await t.session.list_tools()).tools}
             assert names == {
                 "list_parts", "new_layout", "open_layout", "save_layout", "add_part",
-                "add_cut_track", "remove_track", "set_elevation", "describe", "check_layout",
+                "add_cut_track", "close_gap", "remove_track", "set_elevation", "describe", "check_layout",
                 "parts_list", "profile", "render", "xtrackcad_screenshot"}
             svg = (await t.raw("new_layout", title="x", width=48, height=48)) and (
                 await t.raw("render", format="svg")).content[0].text
             assert svg.startswith("<?xml")
     asyncio.run(go())
+
+
+@real
+@pytest.mark.parametrize("dpi,per_inch", [(10, 1), (25, 4)])
+def test_screenshot_is_in_inches_at_the_resolution_asked_for(dpi, per_inch, tmp_path):
+    async def go():
+        async with server(tmp_path) as t:
+            await t("new_layout", title="x", width=96, height=48)
+            return await t("xtrackcad_screenshot", dpi=dpi)
+    im = Image.open(io.BytesIO(asyncio.run(go()))).convert("L")
+    px = im.load()
+    w, h = im.size
+    top = next(y for y in range(h) if sum(px[x, y] < 100 for x in range(w)) > 0.7 * w)
+    side = [x for x in range(w) if sum(px[x, y] < 100 for y in range(h)) > 0.6 * h]
+    assert side[-1] - side[0] == pytest.approx(96 * dpi, abs=3)
+    # The ruler above the room has a tick every inch, or every quarter inch when there is
+    # room. Metric rulers have one every cm.
+    ticks = [x for x in range(side[0] - 2, side[-1] + 3) if px[x, top - 4] < 160]
+    ticks = [x for i, x in enumerate(ticks) if not i or x - ticks[i - 1] > 1]
+    assert len(ticks) == 96 * per_inch + 1
 
 
 @real

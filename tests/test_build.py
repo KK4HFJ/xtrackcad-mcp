@@ -3,14 +3,16 @@ import math
 
 import pytest
 
-from xtcmcp.checks import check, profile
+from xtcmcp.checks import check, load_rules, profile
 from xtcmcp.driver import XTrackCAD, missing_programs
 from xtcmcp.geometry import dist
 from xtcmcp.layout import Layout, LayoutError, load_library
 from xtcmcp.library import on30_path
+from xtcmcp.stock import close_gap, straight_run
 from xtcmcp.xtcfile import XtcFile
 
 PARTS = load_library(on30_path())
+RULES = load_rules("cmt")
 real = pytest.mark.skipif(bool(missing_programs()), reason="needs the real XTrackCAD")
 
 
@@ -80,22 +82,15 @@ def test_missing_piece_leaves_two_open_ends():
 def switching_layout(faulty: bool) -> Layout:
     """Run-around on a main line, a climb, a curve and a spur; faults can be switched on."""
     lay = new(260, 96)
-    angle, r = 9.594076, 34.905365
-    back = {"length": math.radians(angle) * r, "radius": r}
     # Main line through the run-around: #6 left turnout, straight, #6 right turnout backward.
     west = run(lay, ["44511"], x=12, y=40, angle=90)
     run(lay, ["44591"], at=(west[0], 1))                            # bumper
     sw = lay.add_part("44135", join_track=west[0], join_endpoint=2)["track"]
-    # 7.5 in along the diverging line first, to bring the tracks over 3 in apart.
-    a = run(lay, [{"length": 7.5}, {**back, "direction": "right"}], "runaround", (sw, 3))
-    assert lay.end(*a).pos[1] - 40 > 3
-    inner = 18.0 if faulty else 36.0
-    a = run(lay, [{"length": inner}], "runaround", a)
-    a = run(lay, [{**back, "direction": "right"}, {"length": 7.5}], "runaround", a)
-    ne = lay.add_part("44136", leg=3, join_track=a[0], join_endpoint=2)["track"]
-    gap = lay.end(ne, 2).pos[0] - lay.end(sw, 2).pos[0]
-    done = lay.add_cut_track(gap, join_track=sw, join_endpoint=2)
-    assert lay.end(done["track"], 2).joined == ne
+    e = run(lay, ["44584", "44511", "44512"] if faulty else ["44584", "44584"], at=(sw, 2))
+    ne = lay.add_part("44136", leg=2, join_track=e[0], join_endpoint=e[1])["track"]
+    # The run-around's length is the fault wanted, so only the other rules guide the search.
+    got = close_gap(lay, (sw, 3), (ne, 3), "runaround", {**RULES, "runaround_clear": 0})
+    assert got["closed"]
     # East: straight, a spur turnout, a climb, then a curve at the top.
     e = run(lay, ["44511"], at=(ne, 1))
     spur_sw = lay.add_part("44133", join_track=e[0], join_endpoint=2)["track"]
@@ -126,6 +121,7 @@ def test_the_four_faults_are_found():
     assert by["ruling grade"]["value"] == pytest.approx(4.0, abs=0.01)
     assert by["run-around"]["value"] == pytest.approx(30, abs=1)
     assert by["level track"]["value"] == pytest.approx(2.0, abs=0.01)
+    assert switching_layout(True).parts_list()["cut_pieces"] == []
 
 
 def test_the_clean_version_has_none():
@@ -153,14 +149,82 @@ def test_track_centers(apart, expect):
     assert rules_hit(lay) == expect
 
 
-@pytest.mark.parametrize("height,expect", [(3.9, ["overhead clearance"]), (4.0, [])])
-def test_overhead_clearance(height, expect):
+@pytest.mark.parametrize("rails,expect", [
+    (4.5, ["overhead clearance"]),      # over 4 in railhead to railhead, but not under the deck
+    (3.99 + RULES["deck_thickness_in"], ["overhead clearance"]),
+    (4.0 + RULES["deck_thickness_in"], [])])
+def test_overhead_clearance_is_measured_under_the_deck(rails, expect):
     lay = new()
     closed_run(lay, ["44511"] * 3, x=20, y=30, angle=90)
     first, end = closed_run(lay, ["44511"] * 3, x=33, y=15, angle=0)
-    lay.set_elevation(first, 1, height)
-    lay.set_elevation(end[0], 2, height)
-    assert rules_hit(lay) == expect
+    lay.set_elevation(first, 1, rails)
+    lay.set_elevation(end[0], 2, rails)
+    faults = check(lay)["faults"]
+    assert [f["rule"] for f in faults] == expect
+    if faults:
+        assert faults[0]["value"] == pytest.approx(rails - RULES["deck_thickness_in"])
+        assert faults[0]["value"] < 4
+
+
+# --- stock pieces only -------------------------------------------------------
+def two_ends(gap, aside=0.0, turned=0.0):
+    """Two bumper-ended straights facing each other across a gap."""
+    lay = new()
+    a = run(lay, ["44511"], x=20, y=30, angle=90)
+    b = run(lay, ["44511"], x=29 + gap + 9, y=30 + aside, angle=270 + turned)
+    run(lay, ["44591"], at=(a[0], 1))
+    run(lay, ["44591"], at=(b[0], 1))
+    return lay, a, b
+
+
+def test_every_quarter_inch_can_be_made_from_stock():
+    assert straight_run(PARTS, 0.5) is None
+    for q in range(3, 200):
+        assert sum(m.length for m in straight_run(PARTS, q / 4)) == pytest.approx(q / 4)
+
+
+def test_gap_is_closed_with_stock_straights():
+    lay, a, b = two_ends(18 + 3.75)
+    assert [f["rule"] for f in check(lay)["faults"]] == ["gap"]
+    got = close_gap(lay, a, b, rules=RULES)
+    assert got["closed"] and got["pieces"].count("Straight 9in") == 2
+    assert check(lay)["faults"] == [] and lay.parts_list()["cut_pieces"] == []
+
+
+def test_gap_needing_a_cut_piece_is_a_fault_and_adds_nothing():
+    lay, a, b = two_ends(18.55)
+    before = lay.doc.dump()
+    got = close_gap(lay, a, b, rules=RULES)
+    assert not got["closed"] and got["fault"]["message"] == "needs a cut piece, 0.55 in"
+    assert lay.doc.dump() == before
+    assert [f["message"] for f in check(lay)["faults"]] == ["needs a cut piece, 0.55 in"]
+
+
+def test_a_cut_piece_in_the_plan_is_a_fault():
+    lay, a, b = two_ends(0.55)
+    lay.add_cut_track(0.55, join_track=a[0], join_endpoint=a[1])
+    assert lay.open_ends() == []
+    assert [f["message"] for f in check(lay)["faults"]] == ["needs a cut piece, 0.55 in"]
+
+
+def test_gap_around_a_bend_uses_curves():
+    lay = new()
+    a = run(lay, ["44511"], x=20, y=50, angle=90)
+    far = run(lay, ["44519", "44519", "44514"], at=a)
+    back = run(lay, ["44511"], at=far)
+    for t in range(a[0] + 1, far[0] + 1):
+        lay.remove_track(t)
+    got = close_gap(lay, a, (back[0], 1), rules=RULES)
+    assert got["closed"] and got["final_gap"] <= 0.01 and got["final_kink"] <= 1
+    assert len(lay.open_ends()) == 2            # only the two outer ends
+    assert not {"minimum radius", "cut piece", "gap"} & {f["rule"] for f in check(lay)["faults"]}
+
+
+def test_looking_without_adding_changes_nothing():
+    lay, a, b = two_ends(12.75)
+    before = lay.doc.dump()
+    got = close_gap(lay, a, b, rules=RULES, add=False)
+    assert not got["closed"] and got["pieces"] and lay.doc.dump() == before
 
 
 def test_curve_counts_toward_the_grade():

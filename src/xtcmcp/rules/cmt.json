@@ -9,9 +9,11 @@
   "level_roles": ["spur", "industry", "cassette"],
   "level_tolerance": 0.05,
   "runaround_clear": 42,
-  "fouling_distance": 2.5,
+  "fouling_distance": 3,
   "overhead_clearance": 4,
+  "deck_thickness_in": 1.0,
   "track_centers": 3,
+  "stock_pieces_only": true,
   "closed_end_parts": ["bumper"],
   "open_end_roles": ["cassette"]
 }
