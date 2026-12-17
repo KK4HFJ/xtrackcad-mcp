@@ -6,9 +6,10 @@ import pytest
 
 from xtcmcp.driver import DriverError, XTrackCAD, missing_programs
 from xtcmcp.layout import Layout, LayoutError
+from xtcmcp.library import installed_files
 from xtcmcp.xtcfile import XtcFile, reformatted, tokens
 
-EXAMPLES = Path("/usr/share/xtrkcad/examples")
+EXAMPLES = (installed_files() or Path("/usr/share/xtrkcad")) / "examples"
 ALL = sorted(EXAMPLES.glob("*.xtc"))
 pytestmark = pytest.mark.skipif(not ALL, reason="XTrackCAD's examples are not installed")
 

@@ -41,9 +41,9 @@ The command is the full path to `xtrackcad-mcp` in the `.venv`.
   - Windows and Mac: the installer at https://sourceforge.net/projects/xtrkcad-fork/
   - Mac also needs cairo: `brew install cairo`
 
-Tell them what has been tested: a Raspberry Pi 5 with Debian 13 and XTrackCAD 5.3.0. On
-Windows the extension has run, but not yet with a Windows XTrackCAD or inside the Claude app. Mac is
-untested. `xtrackcad_screenshot` works only on Linux. The other tools don't need it.
+Tell them what has been tested: a Raspberry Pi 5 with Debian 13 and XTrackCAD 5.3.0, and Windows 11
+with XTrackCAD 5.3.1. Mac is untested, and `xtrackcad_screenshot` does not work there. The other
+tools don't need it.
 
 ## 3. Install the server
 
@@ -156,7 +156,7 @@ nothing is joined there yet. Nothing is saved until they ask for it.
 | XTrackCAD's parts libraries were not found | Set `XTRKCAD_PATH`, then run `setup-library` again |
 | `BachmannEZ-On30.xtp` already exists and was not made by this command | It is theirs. Ask before moving it |
 | An error naming `cairo` | Linux: `sudo apt install libcairo2`. Mac: `brew install cairo` |
-| `xtrackcad_screenshot is unavailable` | Normal on Windows and Mac. On Linux, install `xvfb xdotool scrot` |
+| `xtrackcad_screenshot is unavailable` | Normal on Mac. On Windows, set `XTRKCAD_PATH`. On Linux, install `xvfb xdotool scrot` |
 | Not connected, over SSH | Run the 4B test again. The host key must have been accepted once by hand |
 | Not connected, same computer | Run the command yourself. It should sit and wait with no error; stop it with Ctrl+C |
 | 401 over HTTP | The token is wrong or missing |

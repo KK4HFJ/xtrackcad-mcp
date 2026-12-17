@@ -454,8 +454,8 @@ def render(dpi: float = 10, labels: bool = False, show_faults: bool = True,
 def xtrackcad_screenshot(dpi: float = 10):
     """Have the real XTrackCAD open the layout and export a picture of it. Takes ~10 s.
 
-    This server must be running on Linux. It may be on another computer, such as a Raspberry Pi
-    reached over SSH, so Claude's own computer doesn't matter. Without Linux, use render.
+    This works where the server runs on Linux or Windows; XTrackCAD stays out of sight. The server
+    may be on another computer, such as a Raspberry Pi reached over SSH. On a Mac, use render.
     """
     if not 1 <= dpi <= 100:
         raise LayoutError("dpi must be between 1 and 100")
@@ -510,10 +510,7 @@ def main(argv: list[str] | None = None):
             return http.serve(mcp, 8000 if a.port is None else a.port, a.public_host)
         except (http.TokenError, OSError) as e:
             sys.exit(f"xtrackcad-mcp: {e}")
-    if not sys.platform.startswith("linux"):
-        print("xtrackcad-mcp: xtrackcad_screenshot needs Linux; the other tools work here",
-              file=sys.stderr)
-    elif missing_programs():
+    if missing_programs():
         print("xtrackcad-mcp: not found: " + ", ".join(missing_programs())
               + "; xtrackcad_screenshot is unavailable", file=sys.stderr)
     mcp.run("stdio")

@@ -21,8 +21,8 @@ The same file, opened and exported by XTrackCAD:
 - [XTrackCAD](https://sourceforge.net/projects/xtrkcad-fork/), which is not included here. On
   Debian, Ubuntu and Pi OS it is the `xtrkcad` package; for Windows and Mac, use the installer
   from SourceForge.
-- For `xtrackcad_screenshot` only: Linux with `xvfb`, `xdotool` and `scrot`, which run XTrackCAD
-  with no screen.
+- For `xtrackcad_screenshot` only: Windows, or Linux with `xvfb`, `xdotool` and `scrot`. Either way
+  XTrackCAD runs out of sight, with settings of its own, so yours are not touched.
 
 On Debian, Ubuntu or Pi OS, this installs all of it:
 
@@ -30,9 +30,8 @@ On Debian, Ubuntu or Pi OS, this installs all of it:
 sudo apt install xtrkcad libcairo2 xvfb xdotool scrot
 ```
 
-It was built and tested on a Raspberry Pi 5 with Debian 13 and XTrackCAD 5.3.0. On Windows 11
-the desktop extension has been built and run by itself, with parts files copied from the Pi, but not
-yet with a Windows XTrackCAD or inside the Claude app. Mac is untested.
+It was built and tested on a Raspberry Pi 5 with Debian 13 and XTrackCAD 5.3.0, and on Windows 11
+with XTrackCAD 5.3.1. Mac is untested, and `xtrackcad_screenshot` does not work there.
 
 XTrackCAD is looked for on the PATH, or where `XTRKCAD_PATH` points. Once the parts library below
 has been made, every tool except `xtrackcad_screenshot` works without it.

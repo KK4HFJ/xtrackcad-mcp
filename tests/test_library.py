@@ -107,6 +107,7 @@ def parts_bar(library, tmp_path):
 
 
 @real
+@pytest.mark.skipif(sys.platform == "win32", reason="reads a picture of the Linux window")
 def test_xtrackcad_lists_the_parts_on_an_on30_layout(tmp_path):
     drawn, (r, g, b) = parts_bar(on30_path(), tmp_path)
     assert drawn > 500
@@ -119,9 +120,10 @@ def test_xtrackcad_lists_the_parts_on_an_on30_layout(tmp_path):
 
 
 def without_xtrackcad(tmp_path, monkeypatch):
-    """A PATH and shared folder with no XTrackCAD in them."""
+    """A PATH with no XTrackCAD in it. Its parts and examples can still be found."""
     monkeypatch.setattr("os.environ", {**os.environ, "PATH": str(tmp_path / "nowhere"),
-                                       "XTRKCAD_PATH": str(tmp_path / "nowhere")})
+                                       "XTRKCAD_PATH": str(tmp_path / "nowhere"),
+                                       "XTRKCADLIB": str(SHARED)})
 
 
 def test_every_other_tool_works_without_xtrackcad(tmp_path, monkeypatch):
@@ -164,9 +166,18 @@ def test_without_the_library_the_server_says_how_to_make_it(tmp_path, monkeypatc
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("system", ["win32", "darwin"])
-def test_the_screenshot_says_it_needs_linux(system, monkeypatch):
-    monkeypatch.setattr("xtcmcp.driver.sys.platform", system)
+def test_the_screenshot_says_it_does_not_work_on_a_mac(monkeypatch):
+    monkeypatch.setattr("xtcmcp.driver.sys.platform", "darwin")
     assert missing_programs()
-    with pytest.raises(DriverError, match="not supported on Windows or Mac yet"):
+    with pytest.raises(DriverError, match="not supported on Mac yet"):
+        XTrackCAD("x.xtc")
+
+
+def test_windows_needs_only_xtrackcad(monkeypatch):
+    monkeypatch.setattr("xtcmcp.driver.sys.platform", "win32")
+    monkeypatch.setattr("xtcmcp.driver.xtrackcad", lambda: "xtrkcad.exe")
+    assert missing_programs() == []
+    monkeypatch.setattr("xtcmcp.driver.xtrackcad", lambda: None)
+    assert missing_programs() == ["xtrkcad"]
+    with pytest.raises(DriverError, match="XTrackCAD not installed"):
         XTrackCAD("x.xtc")

@@ -19,6 +19,9 @@ def library(*names):
 
 EZ_HO, EZ_N = library(*HO_NAMES), library(*N_NAMES)
 KATO = library("N-Kato Track and Structures.xtp")
+# Kato's 11 in radius, 45 degree curve. XTrackCAD 5.3.1 has it only under its newer number.
+KATO_11 = next(n for n in ("20-110", "20-114")
+               if any(p.number == n for p in load_library(KATO)))
 
 
 def oval(file, scale, room, start, south, east, north, west, turnouts=()):
@@ -64,7 +67,7 @@ def n_ez():
 
 
 def n_kato():
-    half = ["20-110"] * 4
+    half = [KATO_11] * 4
     return oval(KATO, "N", (60, 30), (20, 3), ["20-000"] * 2, half, ["20-000"] * 2, half)
 
 
@@ -78,7 +81,7 @@ def ho_tight():
 def n_tight():
     """The Kato oval with one corner of 9.75 in curves."""
     return oval(KATO, "N", (60, 30), (20, 3), ["20-000", "20-000", "20-092A"],
-                ["20-100"] * 2 + ["20-092A"] + ["20-110"] * 2, ["20-000"] * 2, ["20-110"] * 4)
+                ["20-100"] * 2 + ["20-092A"] + [KATO_11] * 2, ["20-000"] * 2, [KATO_11] * 4)
 
 
 @pytest.mark.parametrize("build", [ho_4x8, n_ez, n_kato])

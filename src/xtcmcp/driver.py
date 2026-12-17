@@ -1,7 +1,8 @@
-"""Run the real XTrackCAD on a private virtual display and drive it with xdotool.
+"""Run the real XTrackCAD out of sight and drive it.
 
-XTrackCAD's macro playback can't do this: it clears the open layout first and
-has no bitmap export command. Needs Linux with Xvfb, xdotool, scrot and xtrkcad.
+XTrackCAD's macro playback can't do this: it clears the open layout first and has no bitmap
+export command. On Linux it runs on a virtual display, which needs Xvfb, xdotool and scrot.
+On Windows it runs on a desktop of its own; see windows.py.
 """
 from __future__ import annotations
 
@@ -18,8 +19,8 @@ from pathlib import Path
 from .library import NOT_INSTALLED, on30_path, xtrackcad
 
 NEEDED = ("Xvfb", "xdotool", "scrot")
-LINUX_ONLY = ("running XTrackCAD from here is not supported on Windows or Mac yet, only on Linux. "
-              "Use render for a picture, or save the plan and open it in XTrackCAD yourself")
+UNSUPPORTED = ("running XTrackCAD from here is not supported on Mac yet, only on Linux and Windows. "
+               "Use render for a picture, or save the plan and open it in XTrackCAD yourself")
 
 
 class DriverError(RuntimeError):
@@ -28,7 +29,7 @@ class DriverError(RuntimeError):
 
 @dataclass
 class Window:
-    id: str
+    id: str | int
     name: str
     x: int
     y: int
@@ -37,8 +38,10 @@ class Window:
 
 
 def missing_programs() -> list[str]:
+    if sys.platform == "win32":
+        return [] if xtrackcad() else ["xtrkcad"]
     if not sys.platform.startswith("linux"):
-        return ["Linux"]
+        return ["Linux or Windows"]
     return ([] if xtrackcad() else ["xtrkcad"]) + [p for p in NEEDED if not shutil.which(p)]
 
 
@@ -49,28 +52,38 @@ def library_contents(path: Path) -> str:
     raise DriverError(f"{path} has no CONTENTS line")
 
 
-class XTrackCAD:
-    """One XTrackCAD process working on a copy of a layout."""
-
-    def __init__(self, layout, libraries=None, scale="On30", size=(1600, 1100),
-                 dpi: float = 10):
-        if not sys.platform.startswith("linux"):
-            raise DriverError(LINUX_ONLY)
+def XTrackCAD(layout, libraries=None, scale="On30", size=(1600, 1100),  # noqa: N802
+              dpi: float = 10) -> Session:
+    """One XTrackCAD process working on a copy of a layout. Use it in a `with` statement."""
+    if sys.platform == "win32":
         if not xtrackcad():
             raise DriverError(NOT_INSTALLED)
-        gone = missing_programs()
-        if gone:
-            raise DriverError(f"XTrackCAD is installed, but running it with no screen also needs "
-                              f"{', '.join(gone)}")
+        from .windows import WindowsSession
+        return WindowsSession(layout, libraries, scale, size, dpi)
+    if not sys.platform.startswith("linux"):
+        raise DriverError(UNSUPPORTED)
+    if not xtrackcad():
+        raise DriverError(NOT_INSTALLED)
+    gone = missing_programs()
+    if gone:
+        raise DriverError(f"XTrackCAD is installed, but running it with no screen also needs "
+                          f"{', '.join(gone)}")
+    return LinuxSession(layout, libraries, scale, size, dpi)
+
+
+class Session:
+    """What the two systems share."""
+
+    def __init__(self, layout, libraries, scale, size, dpi):
         if libraries is None:
             libraries = [on30_path()] if on30_path().is_file() else []
         self.source = Path(layout).resolve()
         self.libraries = [Path(p).resolve() for p in libraries]
         self.scale, self.size, self.dpi = scale, size, dpi
-        self.procs: list[subprocess.Popen] = []
 
     def __enter__(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="xtcmcp-"))
+        self.tmp = self._folder()
+        self.layout = self.tmp / "layout.xtc"
         try:
             self._start()
         except BaseException:
@@ -78,8 +91,100 @@ class XTrackCAD:
             raise
         return self
 
+    def _folder(self) -> Path:
+        return Path(tempfile.mkdtemp(prefix="xtcmcp-"))
+
     def __exit__(self, *exc):
         self.close()
+
+    def _wait_until_open(self):
+        self.main = self.wait_window(r" - XTrackCAD|^Error$", 60)
+        end = time.time() + 60
+        while "layout.xtc" not in self.main.name:
+            if any(w.name == "Error" for w in self.windows()):
+                raise DriverError("XTrackCAD could not read the layout and showed an error")
+            if time.time() > end:
+                raise DriverError("XTrackCAD started but did not open the layout")
+            time.sleep(0.3)
+            self.main = self.wait_window(" - XTrackCAD", 60)
+        time.sleep(2)
+
+    def wait_window(self, pattern: str, timeout=20.0) -> Window:
+        end = time.time() + timeout
+        while time.time() < end:
+            for w in self.windows():
+                if re.search(pattern, w.name):
+                    return w
+            if not self.running():
+                raise DriverError(f"XTrackCAD exited: {self.log_text()}")
+            time.sleep(0.2)
+        raise DriverError(f"no window matching {pattern!r}; open: "
+                          f"{[w.name for w in self.windows()]}; log: {self.log_text()}")
+
+    def wait_save_dialog(self) -> Window:
+        """The save dialog, which XTrackCAD offers at once unless the picture would be huge."""
+        w = self.wait_window("^Save Bitmap$|^Notice$|^xtrkcad$", 60)
+        if w.name != "Save Bitmap":
+            raise DriverError("XTrackCAD warns that this picture would be very large; "
+                              "use a lower dpi")
+        return w
+
+    def unexpected_windows(self) -> list[str]:
+        """Warning or error boxes: anything but the main, map and tip windows."""
+        return [w.name for w in self.windows()
+                if w.name not in ("Map", "Tip of the Day") and " - XTrackCAD" not in w.name]
+
+    def log_text(self) -> str:
+        return ""
+
+    # --- jobs ----------------------------------------------------------------
+    def export_bitmap(self, out):
+        """Export the layout as a PNG at self.dpi pixels per inch."""
+        out = Path(out).resolve()
+        out.unlink(missing_ok=True)
+        made = self.tmp / "export.png"
+        made.unlink(missing_ok=True)
+        self._choose_bitmap(made)
+
+        def complete():
+            # A finished PNG ends with an IEND chunk; big layouts take a while to write.
+            return (made.exists() and made.stat().st_size > 8
+                    and b"IEND" in made.read_bytes()[-12:])
+        self._wait(complete, 180, "no complete PNG was written")
+        shutil.copyfile(made, out)
+
+    def resave(self, out):
+        """Have XTrackCAD save the open layout, and copy the file it writes to `out`."""
+        before = self.layout.stat().st_mtime_ns
+        self._save()
+
+        def saved():
+            if self.layout.stat().st_mtime_ns == before:
+                return False
+            return self.layout.read_bytes().rstrip().endswith((b"END", b"END$TRACKS"))
+        self._wait(saved, 60, "XTrackCAD did not save the layout")
+        time.sleep(0.3)
+        shutil.copyfile(self.layout, out)
+
+    def _wait(self, test, timeout, message):
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                if test():
+                    return
+            except OSError:         # Windows: XTrackCAD still has the file to itself
+                pass
+            if not self.running():
+                break
+            time.sleep(0.2)
+        raise DriverError(f"{message}; open windows: {[w.name for w in self.windows()]}; "
+                          f"log: {self.log_text()}")
+
+
+class LinuxSession(Session):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.procs: list[subprocess.Popen] = []
 
     def _start(self):
         home = self.tmp / "home"
@@ -92,7 +197,6 @@ class XTrackCAD:
             name = library_contents(lib)
             rc += [f"Parameter File Names.File{i}: {name}", f"Parameter File Map.{name}: {lib}"]
         (home / ".xtrkcad/xtrkcad.rc").write_text("\n".join(rc) + "\n", "utf-8")
-        self.layout = self.tmp / "layout.xtc"
         shutil.copyfile(self.source, self.layout)
 
         r, w = os.pipe()
@@ -112,16 +216,7 @@ class XTrackCAD:
             self.app = subprocess.Popen([xtrackcad(), str(self.layout)], env=self.env, cwd=self.tmp,
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         self.procs.append(self.app)
-        self.main = self.wait_window(r" - XTrackCAD|^Error$", 60)
-        end = time.time() + 60
-        while "layout.xtc" not in self.main.name:
-            if any(w.name == "Error" for w in self.windows()):
-                raise DriverError("XTrackCAD could not read the layout and showed an error")
-            if time.time() > end:
-                raise DriverError("XTrackCAD started but did not open the layout")
-            time.sleep(0.3)
-            self.main = self.wait_window(" - XTrackCAD", 60)
-        time.sleep(2)
+        self._wait_until_open()
 
     def close(self):
         for p in reversed(self.procs):
@@ -134,6 +229,9 @@ class XTrackCAD:
                     p.wait()
         self.procs = []
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def running(self) -> bool:
+        return self.app.poll() is None
 
     # --- windows and input ---------------------------------------------------
     def xdo(self, *args) -> str:
@@ -150,29 +248,12 @@ class XTrackCAD:
                                     int(geo["Y"]), int(geo["WIDTH"]), int(geo["HEIGHT"])))
         return found
 
-    def wait_window(self, pattern: str, timeout=20.0) -> Window:
-        end = time.time() + timeout
-        while time.time() < end:
-            for w in self.windows():
-                if re.search(pattern, w.name):
-                    return w
-            if self.app.poll() is not None:
-                raise DriverError(f"XTrackCAD exited: {self.log_text()}")
-            time.sleep(0.2)
-        raise DriverError(f"no window matching {pattern!r}; open: "
-                          f"{[w.name for w in self.windows()]}; log: {self.log_text()}")
-
     def key(self, window: Window, *keys):
         self.xdo("windowfocus", "--sync", window.id)
         self.xdo("key", *keys)
 
     def click(self, window: Window, x, y):
         self.xdo("mousemove", "--window", window.id, x, y, "click", 1)
-
-    def unexpected_windows(self) -> list[str]:
-        """Warning or error boxes: anything but the main, map and tip windows."""
-        return [w.name for w in self.windows()
-                if w.name not in ("Map", "Tip of the Day") and " - XTrackCAD" not in w.name]
 
     def log_text(self) -> str:
         return self.log.read_text("utf-8", "replace") if self.log.exists() else ""
@@ -182,15 +263,12 @@ class XTrackCAD:
                        stdin=subprocess.DEVNULL)
 
     # --- jobs ----------------------------------------------------------------
-    def export_bitmap(self, out):
-        """Export the layout as a PNG at self.dpi pixels per inch."""
-        out = Path(out).resolve()
-        out.unlink(missing_ok=True)
+    def _choose_bitmap(self, out):
         self.key(self.main, "ctrl+shift+q")
         dialog = self.wait_window("^Export to bitmap$")
         time.sleep(0.5)
         self.click(dialog, 333, 30)
-        chooser = self.wait_window("^Save Bitmap$")
+        chooser = self.wait_save_dialog()
         self.xdo("windowfocus", "--sync", chooser.id)
         time.sleep(0.5)
         self.xdo("key", "ctrl+a")
@@ -198,31 +276,5 @@ class XTrackCAD:
         time.sleep(0.5)
         self.xdo("key", "Return")
 
-        def complete():
-            # A finished PNG ends with an IEND chunk; big layouts take a while to write.
-            return out.exists() and out.stat().st_size > 8 and b"IEND" in out.read_bytes()[-12:]
-        self._wait(complete, 180, "no complete PNG was written")
-
-    def resave(self, out):
-        """Have XTrackCAD save the open layout, and copy the file it writes to `out`."""
-        before = self.layout.stat().st_mtime_ns
+    def _save(self):
         self.key(self.main, "ctrl+s")
-
-        def saved():
-            if self.layout.stat().st_mtime_ns == before:
-                return False
-            return self.layout.read_bytes().rstrip().endswith((b"END", b"END$TRACKS"))
-        self._wait(saved, 60, "XTrackCAD did not save the layout")
-        time.sleep(0.3)
-        shutil.copyfile(self.layout, out)
-
-    def _wait(self, test, timeout, message):
-        end = time.time() + timeout
-        while time.time() < end:
-            if test():
-                return
-            if self.app.poll() is not None:
-                break
-            time.sleep(0.2)
-        raise DriverError(f"{message}; open windows: {[w.name for w in self.windows()]}; "
-                          f"log: {self.log_text()}")

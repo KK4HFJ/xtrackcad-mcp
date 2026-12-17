@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- `xtrackcad_screenshot` works on Windows. XTrackCAD runs out of sight, with settings of its own, so
+  nothing appears on your screen and your XTrackCAD settings are not touched. Windows does add the
+  temporary picture's name to its list of recently saved PNG files.
+- Asking for a screenshot too large for XTrackCAD now says to use a lower dpi, instead of waiting and
+  failing.
+
 ## 0.1.1
 
 - `cmt` allows 6 in for each car, so `check_layout` says how many cars its sidings hold.

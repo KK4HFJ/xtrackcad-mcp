@@ -194,6 +194,16 @@ def test_tools_offered(tmp_path):
 
 
 @real
+def test_a_huge_screenshot_is_refused_with_advice(tmp_path):
+    async def go():
+        async with server(tmp_path) as t:
+            await t("new_layout", title="x", width=324, height=240)
+            return await t.raw("xtrackcad_screenshot", dpi=100)
+    r = asyncio.run(go())
+    assert r.is_error and "use a lower dpi" in r.content[0].text
+
+
+@real
 @pytest.mark.parametrize("dpi,per_inch", [(10, 1), (25, 4)])
 def test_screenshot_is_in_inches_at_the_resolution_asked_for(dpi, per_inch, tmp_path):
     async def go():
