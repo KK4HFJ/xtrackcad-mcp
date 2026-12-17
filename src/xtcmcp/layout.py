@@ -7,13 +7,16 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from .geometry import Arc, Bezier, Line, Point, bearing, dist, norm, polar, rotate, transform, turn
+from .geometry import (Arc, Bezier, Line, Point, bearing, dist, heading, norm, point_to_segment,
+                       polar, rotate, transform, turn)
 from .xtcfile import Record, XtcFile, num, quote, tokens, unquote
 
 SNAP = 0.01             # inches between two endpoints that are to be joined
 SNAP_ANGLE = 1.0        # degrees of kink allowed in a joint
 TRACK_KINDS = {"STRAIGHT", "CURVE", "TURNOUT", "JOINT", "CORNU", "BEZIER", "TURNTABLE"}
 CURVED = {"JOINT", "CORNU", "BEZIER"}       # easements and Bezier curves
+TURNTABLE = re.compile(r"turn ?table|drehscheibe", re.I)      # in a part's name
+WHITE = "16777215"      # XTrackCAD's libraries draw a turntable's bridge in it, to hide it
 CURVE_FIT = 0.1        # inches between a curve's ends and its endpoints, for rounding in old files
 NO_ELEV = ["0", "0.0", "0.0", "0.0", "0.0", "0", "0", "0", "0.000000"]
 ROLES = {"main": "Main", "climb": "Climb", "spur": "Spur", "siding": "Siding",
@@ -90,6 +93,30 @@ class Endpoint:
                          *self.tail]) + " "
 
 
+def pivot(ends: list[Endpoint]) -> tuple[Point, float] | None:
+    """The center of a turntable, and how far out its exits are.
+
+    None unless at least 4 in 5 of its endpoints face straight away from one point.
+    """
+    keep = ends
+    for _ in range(2):          # again without any odd ones, for a better center
+        # Nearest point to every endpoint's line, by least squares.
+        xx = xy = yy = x = y = 0.0
+        for e in keep:
+            s, c = heading(e.angle)
+            d = c * e.pos[0] - s * e.pos[1]
+            xx, xy, yy = xx + c * c, xy - c * s, yy + s * s
+            x, y = x + c * d, y - s * d
+        det = xx * yy - xy * xy
+        if abs(det) < 1e-6:
+            return None
+        center = (yy * x - xy * y) / det, (xx * y - xy * x) / det
+        keep = [e for e in ends if abs(turn(bearing(center, e.pos), e.angle)) < 5]
+        if len(keep) < 5 or len(keep) < 0.8 * len(ends):
+            return None
+    return center, max(dist(center, e.pos) for e in keep)
+
+
 @dataclass
 class Route:
     """A way through one track, from endpoint `a` to endpoint `b` (counted from 0)."""
@@ -144,7 +171,13 @@ class Track:
         self.extra_length = 0.0
         if self.kind == "CURVE":
             self.extra_length = float(h[12]) * 2 * math.pi * float(h[11])   # helix turns
-        self.approximate = self.kind == "TURNTABLE"     # drawn and measured as straight
+        self.approximate = False        # a curve that had to be measured as straight
+        # For a turntable: its center, and how far out its exits are.
+        self.turntable: tuple[Point, float] | None = None
+        if self.kind == "TURNTABLE":
+            self.turntable = (float(h[8]), float(h[9])), float(h[11])
+        elif self.kind == "TURNOUT" and TURNTABLE.search(self.title):
+            self.turntable = pivot(self.ends)
         self.routes = self._routes()
 
     @classmethod
@@ -170,7 +203,33 @@ class Track:
     def name(self):
         return self.title.replace("\t", " ").strip() or self.kind.capitalize()
 
+    def _across(self) -> list[Route]:
+        """The ways straight across a turntable, between exits opposite each other."""
+        center, out = self.turntable[0], []
+        for i, e in enumerate(self.ends):
+            for j in range(i + 1, len(self.ends)):
+                f = self.ends[j]
+                if (abs(turn(e.angle, f.angle + 180)) <= SNAP_ANGLE
+                        and point_to_segment(center, e.pos, f.pos) <= 0.1):
+                    out.append(Route(self, i, j, [Line(e.pos, f.pos)]))
+        return out
+
+    def drawn(self) -> list[list]:
+        """The track to draw, as runs of segments. A turntable shows its stubs, not every
+        position of its bridge."""
+        if not self.turntable:
+            return [r.segs for r in self.routes]
+        if self.kind == "TURNOUT":
+            own = [x for x in self.record.lines[1:] if WHITE not in x.split()[1:2]]
+            return [[s.moved(self.origin, self.angle)] for s in segments(own)]
+        center, radius = self.turntable
+        at = int(self.record.head[12]) if len(self.record.head) > 12 else -1
+        angle = bearing(center, self.ends[at].pos) if 0 <= at < len(self.ends) else 90.0
+        return [[Line(polar(center, radius, angle + 180), polar(center, radius, angle))]]
+
     def _routes(self) -> list[Route]:
+        if self.turntable:
+            return self._across()
         if self.kind == "CURVE":
             h = self.record.head
             center, radius = (float(h[8]), float(h[9])), float(h[11])
@@ -264,6 +323,11 @@ class Part:
     section: str
     ends: list[Endpoint]
     body: list[str]             # path and segment lines
+    options: int = 0            # XTrackCAD's own flags, kept when the part is placed
+
+    @property
+    def turntable(self) -> bool:
+        return bool(TURNTABLE.search(self.title)) and pivot(self.ends) is not None
 
     def _field(self, i):
         return (self.title.split("\t") + ["", ""])[i].strip()
@@ -306,16 +370,19 @@ def load_library(path) -> list[Part]:
             section = r.lines[0].split(" ", 1)[1].split(" - ")[-1].strip()
         if r.kind != "TURNOUT":
             continue
-        title = unquote(r.head[2]) if len(r.head) == 3 else ""
-        if not title:           # an inch mark inside the quotes, or a turntable and the like
-            m = re.fullmatch(r'TURNOUT\s+\S+\s+"([^\t]*\t[^\t]*\t[^\t]*)"\s*', r.lines[0])
+        title, options = unquote(r.head[2]) if len(r.head) == 3 else "", 0
+        if not title:           # an inch mark inside the quotes, or flags after them
+            m = re.fullmatch(r'TURNOUT\s+\S+\s+"([^\t]*\t[^\t]*\t[^\t]*)"\s*(\d*)\s*', r.lines[0])
             if not m:
                 continue
-            title = m[1].replace('""', '"')
-        ends = [Endpoint((float(t[1]), float(t[2])), float(t[3]))
+            title, options = m[1].replace('""', '"'), int(m[2] or 0)
+        ends = [Endpoint((float(t[1]), float(t[2])), norm(float(t[3])))
                 for t in map(tokens, r.lines[1:]) if t and t[0] == "E"]
         body = [x for x in r.lines[1:] if x.strip() and not re.match(r"\s*(E\s|END)", x)]
-        parts.append(Part(title, section, ends, body))
+        part = Part(title, section, ends, body, options)
+        if options and not part.turntable:      # double slips and other special parts
+            continue
+        parts.append(part)
     return parts
 
 
@@ -458,10 +525,21 @@ class Layout:
         return (other, min(near)[1]) if near else None
 
     def open_ends(self) -> list[dict]:
-        return [{"track": t.id, "endpoint": i + 1, "x": round(e.pos[0], 4),
-                 "y": round(e.pos[1], 4), "angle": round(e.angle, 3), "part": t.name,
-                 "role": self.role(t)}
-                for t in self.tracks.values() for i, e in enumerate(t.ends) if e.joined is None]
+        """Endpoints that nothing is joined to. A turntable's spare exits are not listed."""
+        return [{**self._where(t, i), "part": t.name, "role": self.role(t)}
+                for t in self.tracks.values() if not t.turntable
+                for i, e in enumerate(t.ends) if e.joined is None]
+
+    def free_exits(self, tid: int) -> list[dict]:
+        """A turntable's exits that nothing is joined to."""
+        t = self.track(tid)
+        return [self._where(t, i) for i, e in enumerate(t.ends) if e.joined is None]
+
+    @staticmethod
+    def _where(t: Track, i: int) -> dict:
+        e = t.ends[i]
+        return {"track": t.id, "endpoint": i + 1, "x": round(e.pos[0], 4),
+                "y": round(e.pos[1], 4), "angle": round(e.angle, 3)}
 
     # --- changes -------------------------------------------------------------
     def _editable(self):
@@ -534,7 +612,8 @@ class Layout:
         ends = [Endpoint(transform(e.pos, origin, turned), norm(e.angle + turned))
                 for e in part.ends]
         layer = self.layer_for(role)
-        head = (f"TURNOUT {self._next_id()} {layer} 0 0 0 {self.scale} 2 {num(origin[0])} "
+        head = (f"TURNOUT {self._next_id()} {layer} {part.options} 0 0 {self.scale} 2 "
+                f"{num(origin[0])} "
                 f"{num(origin[1])} 0 {num(turned)} {quote(part.title)}")
         body = ["\tD 0.000000 0.000000"]
         for line in part.body:      # filled shapes have deeper-indented point lines
@@ -595,12 +674,17 @@ class Layout:
         t, e = self.track(tid), self.end(tid, n)
         changed = [tid]
         e.elevation = height
+        for i, other in enumerate(t.ends):
+            if other is not e:
+                if not t.turntable or other.elevation is None:
+                    continue
+                other.elevation = height        # a turntable is level, so they all move
+            mate = self.mate(t, i)
+            if mate:
+                mate[0].ends[mate[1]].elevation = height
+                mate[0].save_ends()
+                changed.append(mate[0].id)
         t.save_ends()
-        mate = self.mate(t, n - 1)
-        if mate:
-            mate[0].ends[mate[1]].elevation = height
-            mate[0].save_ends()
-            changed.append(mate[0].id)
         return {"changed": changed}
 
     # --- elevations ----------------------------------------------------------
@@ -627,7 +711,7 @@ class Layout:
                     m = self.mate(u, k)
                     if m:
                         stack.append(m)
-                    if u.kind == "TURNTABLE":
+                    if u.turntable:
                         stack += [(u, j) for j in range(len(u.ends))]
         fixed: dict[int, float] = {}
         links = defaultdict(list)
@@ -691,6 +775,10 @@ class Layout:
                 library[t.title] += 1
             else:
                 r = t.routes[0] if t.routes else None
+                if t.turntable:
+                    cut.append({"track": t.id, "kind": "turntable",
+                                "diameter": round(2 * t.turntable[1], 3)})
+                    continue
                 cut.append({"track": t.id, "kind": t.kind.lower(),
                             "length": round(r.length, 3) if r else None,
                             "radius": round(r.min_radius, 3) if r and r.min_radius else None})
@@ -702,6 +790,10 @@ class Layout:
 
     def bounds(self):
         pts = [p for t in self.tracks.values() for r in t.routes for p in r.points()]
+        for t in self.tracks.values():
+            if t.turntable:
+                (x, y), radius = t.turntable
+                pts += [(x - radius, y - radius), (x + radius, y + radius)]
         if not pts:
             return None
         xs, ys = zip(*pts)

@@ -131,7 +131,7 @@ def test_every_other_tool_works_without_xtrackcad(tmp_path, monkeypatch):
 
     async def go():
         async with server(tmp_path / "layouts") as t:
-            assert (await t("list_parts"))["count"] == 48       # all but the turntable
+            assert (await t("list_parts"))["count"] == 49
             await t("new_layout", title="No XTrackCAD", width=96, height=48)
             a = await t("add_part", part="44135", x=20, y=20, angle=90)
             b = await t("add_cut_track", length=5, join_track=a["track"], join_endpoint=3)

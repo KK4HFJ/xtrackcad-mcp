@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import easements
 from .benchwork import decks, to_line, within
-from .geometry import Line, bearing, crossing, dist, heading, point_to_segment, turn
+from .geometry import Arc, Line, bearing, crossing, dist, heading, point_to_segment, turn
 from .layout import Layout, Route, Track
 from .stock import cut_length, facing, span, straight_run
 
@@ -60,9 +60,17 @@ class Checker:
         self.role = {t.id: layout.role(t) for t in layout.tracks.values()}
         self.z = layout.elevations()
         self.routes = [r for t in layout.tracks.values() for r in t.routes]
+        # What has to fit between the walls and on a deck: each route, and a turntable's rim.
+        self.outlines = [r for r in self.routes if not r.track.turntable]
+        self.outlines += [self._rim(t) for t in layout.tracks.values() if t.turntable]
         self.decks = decks(layout)
         self.no_deck: set[int] = set()
         self.mid = {id(r): self._middle(r) for r in self.routes}
+
+    def _rim(self, t: Track) -> Route:
+        """A turntable's outer edge, where the checks add half the gauge for the far rail."""
+        center, radius = t.turntable
+        return Route(t, 0, 0, [Arc(center, max(radius - self.half_gauge, 0.1), 0, 360)])
 
     @staticmethod
     def _middle(r: Route):
@@ -72,6 +80,7 @@ class Checker:
 
     def run(self) -> dict:
         faults = [*self.radius(), *self.grade(), *self.easements(), *self.runarounds(), *self.side_by_side(),
+                  *self.turntables(),
                   *self.overhead(), *self.walls(), *self.cut_pieces(), *self.open_ends()]
         edges = list(self.benchwork()) if self.decks else []
         faults += [f for warning, f in edges if not warning]
@@ -83,8 +92,8 @@ class Checker:
             notes.append(f"these rules are for {' and '.join(made_for)}, but the layout is "
                          f"{self.layout.scale}")
         if rough:
-            notes.append(f"{len(rough)} tracks, such as turntables, were measured as straight "
-                         f"lines, so their radius was not checked: {rough}")
+            notes.append(f"{len(rough)} curved tracks could not be measured, so they were "
+                         f"taken as straight and their radius was not checked: {rough}")
         if not self.decks:
             notes.append("no benchwork is drawn, so the fascia and reach were not checked, and "
                          "the walls were taken as the backdrop")
@@ -102,7 +111,7 @@ class Checker:
         if not size:
             return {}
         plain = [(r, r.length) for r in self.routes if len(r.track.ends) <= 2
-                 and self.role[r.track.id] in ("siding", "runaround", "spur", "industry")]
+                 and not r.track.turntable and self.role[r.track.id] in ("siding", "runaround", "spur", "industry")]
         out = []
         for run in self._grouped(plain):
             length = sum(n for _, n in run)
@@ -147,7 +156,8 @@ class Checker:
         return False
 
     def _heights(self, r: Route) -> tuple[float, float]:
-        return self.z[r.track.id, r.a], self.z[r.track.id, r.b]
+        # A turntable drawn in XTrackCAD can have no endpoints yet, and so no height.
+        return self.z.get((r.track.id, r.a), 0.0), self.z.get((r.track.id, r.b), 0.0)
 
     def slope(self, r: Route) -> float:
         a, b = self._heights(r)
@@ -213,7 +223,7 @@ class Checker:
             ends = []       # the turnout at each end: (track, its endpoint joined to the chain)
             for r, i in ((chain[0], chain[0].a), (chain[-1], chain[-1].b)):
                 m = self.layout.mate(r.track, i)
-                if m and len(m[0].ends) > 2:
+                if m and len(m[0].ends) > 2 and not m[0].turntable:
                     ends.append(m)
             if len(ends) < 2:
                 yield _fault("run-around", "run-around track does not have a turnout at both ends",
@@ -268,7 +278,7 @@ class Checker:
     def _pairs(self, reach: float):
         """Pairs of routes on different tracks whose outlines come within reach."""
         boxes = []
-        for r in self.routes:
+        for r in (r for r in self.routes if not r.track.turntable):     # see turntables()
             xs, ys = zip(*r.points())
             boxes.append((min(xs), min(ys), max(xs), max(ys), r))
         boxes.sort(key=lambda b: b[0])
@@ -377,6 +387,55 @@ class Checker:
         a, b = self._heights(r)
         return a + (b - a) * (s / r.length if r.length else 0)
 
+    @staticmethod
+    def _far(r: Route, side="far") -> str:
+        return "turntable's edge" if r.track.turntable else f"{side} rail"
+
+    def turntables(self):
+        """Nothing else may stand where a turntable turns, and it must be level and in use."""
+        reach = self.rules["track_centers"] / 2     # half of what two tracks need between them
+        clear = self.rules["overhead_clearance"]
+        tables = [t for t in self.layout.tracks.values() if t.turntable]
+        for n, t in enumerate(tables):
+            (center, radius), rim = t.turntable, self._rim(t)
+            own, edge = self._leads(t, reach), radius + reach
+            for r in self.routes:
+                if r.track.id in own or r.track.turntable:
+                    continue
+                pts = r.points(0.5)
+                near, p = min((point_to_segment(center, a, b), a) for a, b in zip(pts, pts[1:]))
+                if near < edge - EPS and self._gap_between(r, rim) < clear + self._deck(r, rim):
+                    yield _fault("turntable", f"track center is {max(0.0, near - radius):.2f} in from "
+                                 f"the edge of the turntable, track {t.id}; it needs {reach:.2f} in",
+                                 [t.id, r.track.id], p, max(0.0, near - radius), round(reach, 3))
+            for u in tables[n + 1:]:
+                (other, size), theirs = u.turntable, self._rim(u)
+                over = radius + size - dist(center, other)
+                if over > EPS and self._gap_between(rim, theirs) < clear + self._deck(rim, theirs):
+                    yield _fault("turntable", f"two turntables overlap by {over:.2f} in",
+                                 [t.id, u.id], center, over, 0)
+            set_to = [e.elevation for e in t.ends if e.elevation is not None]
+            if set_to and max(set_to) - min(set_to) > 0.01:
+                yield _fault("level track", "the turntable's exits are set to different heights, "
+                             f"{min(set_to):g} to {max(set_to):g} in; it must be level", [t.id],
+                             center, max(set_to) - min(set_to), 0)
+            if all(e.joined is None for e in t.ends):
+                yield _fault("open end", f"nothing is joined to the turntable, track {t.id}",
+                             [t.id], center, 0, 0)
+
+    def _leads(self, t: Track, reach: float) -> set[int]:
+        """The turntable and the tracks leading off it, as far as they are still beside it."""
+        center, radius = t.turntable
+        own, todo = {t.id}, [t]
+        while todo:
+            u = todo.pop()
+            for i, e in enumerate(u.ends):
+                m = self.layout.mate(u, i)
+                if m and m[0].id not in own and dist(center, e.pos) < radius + reach:
+                    own.add(m[0].id)
+                    todo.append(m[0])
+        return own
+
     def walls(self):
         """Track and deck edges outside the room, and track too near a wall.
 
@@ -385,7 +444,7 @@ class Checker:
         back = self.rules["min_backdrop_in"]
         w, h = self.layout.room
         hits, where = [], {}
-        for r in self.routes:
+        for r in self.outlines:
             room, p = min((min(x, y, w - x, h - y) - self.half_gauge, (x, y)) for x, y in r.points())
             own = all(any(d.low - DECK_STEP <= z <= d.high + DECK_STEP for d in self.decks)
                       for z in self._heights(r))
@@ -397,7 +456,7 @@ class Checker:
             r, worst = min(run, key=lambda x: x[1])
             p, need = where[id(r)]
             text = (f"track goes {-worst:.2f} in outside the room" if worst < 0 else
-                    f"far rail is {worst:.2f} in from the wall; it needs {need:g} in")
+                    f"{self._far(r)} is {worst:.2f} in from the wall; it needs {need:g} in")
             yield _fault("room", text, [x[0].track.id for x in run], p, worst, need)
         for d in self.decks:
             for name, line in (("fascia", d.fascia), ("backdrop", d.backdrop)):
@@ -445,7 +504,7 @@ class Checker:
             hits = found.setdefault(key, {})
             if id(r) not in hits or excess > hits[id(r)][1]:
                 hits[id(r)] = (r, excess, p, value, limit)
-        for r in self.routes:
+        for r in self.outlines:
             pts = r.points(1.0)
             low, high = self._heights(r)
             for i, p in enumerate(pts):
@@ -474,11 +533,11 @@ class Checker:
                 r = max(run, key=lambda x: x[1])[0]
                 _, _, p, value, limit = hits[id(r)]
                 text = {"benchwork": f"track is {-value:.2f} in off the {deck} deck",
-                        "fascia": f"near rail is {value:.2f} in from the {deck} deck's fascia; "
+                        "fascia": f"{self._far(r, 'near')} is {value:.2f} in from the {deck} deck's fascia; "
                                   f"it needs {limit:g} in",
-                        "backdrop": f"far rail is {value:.2f} in from the {deck} deck's backdrop; "
+                        "backdrop": f"{self._far(r)} is {value:.2f} in from the {deck} deck's backdrop; "
                                     f"it needs {limit:g} in",
-                        "reach": f"far rail is {value:.2f} in from the {deck} deck's fascia; "
+                        "reach": f"{self._far(r)} is {value:.2f} in from the {deck} deck's fascia; "
                                  f"the reach limit there is {limit:g} in"}[rule]
                 if spot:
                     text = f"access opening ({spot}): {text}"

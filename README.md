@@ -106,8 +106,12 @@ On Windows, as an extension:
 2. Download the `.mcpb` file from the
    [latest release](https://github.com/KK4HFJ/xtrackcad-mcp/releases/latest).
 3. Open that file with the Claude desktop app and choose Install. If Windows doesn't know what to open
-   it with, look in the app's Settings > Extensions for the choice to install from a file.
+   it with, look in the app's Settings > Extensions > Advanced settings for Install extension. Search
+   the settings for "extensions" if you don't see it.
 4. Choose the folder XTrackCAD is installed in. The extension makes the On30 library from it.
+
+To update, do the same with the newer file and choose Update. If it still behaves like the old version,
+restart the app.
 
 By hand, on any system:
 
@@ -245,7 +249,9 @@ by side on curves need more room than that, and this is not checked.
 These are the same in every set:
 
 - Spurs, industry tracks, cassettes and gates are level.
-- Easements stay clear of turnouts, level track and each other.
+- Easements stay clear of turnouts, turntables, level track and each other.
+- Other track stays clear of a turntable by half the track centers distance, unless it crosses well above
+  or below. A turntable is level. Its spare exits are not open endpoints.
 - Track and deck edges are inside the room.
 - Reach, from the fascia to the far rail of the farthest track, is 24 in at a 36 in railhead, down to 18
   in at 54 in. It depends on the person, not the trains.
@@ -291,8 +297,9 @@ it, and pass that name to `check_layout`. The copy's `scales` and `gauge` should
   than XTrackCAD shows, because it stores them as a few arcs that average out the tight spots.
 - Where track branches between two heights you have set, the heights in between can differ from
   XTrackCAD's. Set a height at each junction to avoid this. Unbranched runs match.
-- Turntables can't be added, so `list_parts` leaves them out. In a plan that has one, tracks joined to
-  it are not treated as joined to each other.
+- A turntable is checked as a level circle out to the ends of its exits. Parts outside that, such as a
+  motor housing, are drawn but not checked, and so is whether a locomotive fits the bridge. Transfer
+  tables and double slips can't be added.
 - Layouts saved in XTrackCAD's older formats are converted by XTrackCAD when opened. Without it
   they open read-only.
 - One layout is open at a time in each session.

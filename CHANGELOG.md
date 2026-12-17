@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+- Turntables can be added: `list_parts` shows those in XTrackCAD's libraries, such as Bachmann E-Z Track
+  46299 and 46799, and `add_part` places one. Exits opposite each other count as joined.
+- Turntables drawn in XTrackCAD are read and drawn properly too.
+- `check_layout` keeps other track clear of a turntable, and fits its whole circle in the room and on the
+  deck. Setting the height of one exit moves them all.
+
 ## 0.3.0
 
 - Easements, Cornu and Bezier track are measured, checked and drawn along their true shape instead of as

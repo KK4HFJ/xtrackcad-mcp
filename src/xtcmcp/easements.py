@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .benchwork import draw_line, drawn_lines, to_line
-from .geometry import Point, dist
+from .geometry import Line, Point, dist
 from .layout import Layout, Route, Track
 
 LAYER = "Vertical easement"
@@ -31,6 +31,8 @@ def _slope(z, r: Route) -> float:
 
 def _from(t: Track, i: int) -> list[Route]:
     """Routes that leave by going into t at endpoint i."""
+    if t.turntable:             # level, even where no exit is opposite this one
+        return [Route(t, i, i, [Line(t.ends[i].pos, t.turntable[0])])]
     return [r for j in range(len(t.ends)) if j != i and (r := t.route(i, j))]
 
 
@@ -59,8 +61,8 @@ def room(layout: Layout, change: Change, side: int, need: float, level, others):
     tid, i = change.ends[side]
     t, d = layout.tracks[tid], 0.0
     while d < need:
-        if len(t.ends) > 2:
-            return d, f"the turnout, track {t.id}"
+        if t.turntable or len(t.ends) > 2:
+            return d, f"the {'turntable' if t.turntable else 'turnout'}, track {t.id}"
         role = layout.role(t)
         if role in level:
             return d, f"the {role}, track {t.id}, which must stay level"

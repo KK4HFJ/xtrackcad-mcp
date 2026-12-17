@@ -113,7 +113,9 @@ XTrackCAD, Xvfb and xdotool are needed only on the other computer, and plans are
 
 They download the `.mcpb` file from https://github.com/KK4HFJ/xtrackcad-mcp/releases/latest and open it with the Claude desktop app, choose
 Install, and pick the folder XTrackCAD is installed in. If Windows doesn't know what to open the file
-with, they look in the app's Settings > Extensions for the choice to install from a file. It makes the parts library itself.
+with, they look in the app's Settings > Extensions > Advanced settings for Install extension (searching the
+settings for "extensions" finds it). It makes the parts library itself. To update, they install the newer
+file the same way and choose Update; a restart is only needed if it still behaves like the old version.
 
 ### 4D. Desktop app: by hand
 

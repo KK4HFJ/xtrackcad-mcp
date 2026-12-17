@@ -265,11 +265,17 @@ def add_part(part: str, role: str = "main", leg: int = 1, join_track: int | None
     Give join_track and join_endpoint to attach it to an open endpoint, or x, y and angle to
     place it freely. `leg` is the part's own endpoint that goes there. To curve the other way,
     attach a curve by its other end (leg=2).
+
+    A turntable is a library part too ("turntable" in list_parts). `leg` is the exit that goes
+    there, and free_exits lists the rest. Spare exits are not open endpoints and need no track.
+    Exits opposite each other count as joined across the bridge.
     """
     if not current().parts:
         raise LayoutError(no_parts(current().scale))
     lay = current()
     result = after(lay.add_part(part, leg, role, join_track, join_endpoint, x, y, angle))
+    if lay.track(result["track"]).turntable:
+        result["free_exits"] = lay.free_exits(result["track"])
     doubt = find_part(lay.parts, part).doubt
     return {**result, "warning": doubt} if doubt else result
 
@@ -394,10 +400,13 @@ def describe_current() -> dict:
     z = lay.elevations()
     for t in lay.tracks.values():
         role = lay.role(t)
-        run = max((r.length for r in t.routes), default=0.0)
+        run = 0.0 if t.turntable else max((r.length for r in t.routes), default=0.0)
+        table = {} if not t.turntable else {"turntable": {
+            "center": [round(v, 3) for v in t.turntable[0]],
+            "diameter": round(2 * t.turntable[1], 3)}}
         length[role] = round(length.get(role, 0.0) + run, 3)
         deck = {} if lay.deck(t) is None else {"deck_thickness": lay.deck(t)}
-        tracks.append({"track": t.id, "part": t.name, "role": role, "length": round(run, 3), **deck,
+        tracks.append({"track": t.id, "part": t.name, "role": role, "length": round(run, 3), **deck, **table,
                        "endpoints": [{"x": round(e.pos[0], 3), "y": round(e.pos[1], 3),
                                       "angle": round(e.angle, 3), "joined_to": e.joined,
                                       "height": round(z[t.id, i], 3)}

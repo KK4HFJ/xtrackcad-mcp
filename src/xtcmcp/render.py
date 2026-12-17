@@ -154,30 +154,33 @@ class Sheet:
         if t.kind == "TURNOUT":
             self.shapes(t.record.lines[1:], t.origin, t.angle)
         gauge, k = self.layout.gauge, self.k
+        if t.kind == "TURNTABLE":
+            self.stroke(Arc(*t.turntable, 0, 360), RED if bad else (0, 0, 0), 0.08 * k)
         self.ties(t)
         done = set()
-        for r in t.routes:
-            for s in r.segs:
+        for way in t.drawn():
+            for s in way:
                 key = tuple(round(v, 3) for p in sorted((s.a, s.b)) for v in p)
                 if key in done:
                     continue
                 done.add(key)
                 for side in (-gauge / 2, gauge / 2):
                     self.stroke(_beside(s, side), color, (0.14 if bad else 0.08) * k)
-        if not t.routes and t.ends:         # one-ended parts such as bumpers
+        if not t.routes and t.ends and not t.turntable:       # one-ended parts such as bumpers
             e = t.ends[0]
             dx, dy = heading(e.angle + 180)
             self.stroke([e.pos, (e.pos[0] + 2.5 * k * dx, e.pos[1] + 2.5 * k * dy)], color, gauge)
         for e in t.ends:
             dx, dy = heading(e.angle + 90)
-            half = (0.5 if e.joined is not None else 1.0) * k
+            shut = e.joined is not None or t.turntable
+            half = (0.5 if shut else 1.0) * k
             self.stroke([(e.pos[0] - dx * half, e.pos[1] - dy * half),
                          (e.pos[0] + dx * half, e.pos[1] + dy * half)],
-                        EDGE if e.joined is not None else RED if bad else (0, 0.45, 0.9), 0.08)
+                        EDGE if shut else RED if bad else (0, 0.45, 0.9), 0.08)
 
     def ties(self, t: Track):
-        ways, k = [r.segs for r in t.routes], self.k
-        if len(t.ends) == 1:        # bumpers: the track inward from the only joint
+        ways, k = t.drawn(), self.k
+        if len(t.ends) == 1 and not t.turntable:        # bumpers: the track inward from the only joint
             dx, dy = heading(t.ends[0].angle + 180)
             x, y = t.ends[0].pos
             ways = [[Line((x, y), (x + 2.5 * k * dx, y + 2.5 * k * dy))]]
@@ -193,7 +196,9 @@ class Sheet:
                 self.stroke([(x - ox, y - oy), (x + ox, y + oy)], TIE, TIE_WIDTH * k)
 
     def names(self, t: Track):
-        if t.routes:
+        if t.turntable:
+            (x, y), _ = t.turntable
+        elif t.routes:
             s = max(t.routes[0].segs, key=lambda s: s.length)
             x, y = s.at(s.length / 2)
         else:
