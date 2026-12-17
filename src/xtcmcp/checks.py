@@ -11,7 +11,7 @@ from pathlib import Path
 from . import easements
 from .benchwork import decks, to_line, within
 from .geometry import Line, bearing, crossing, dist, heading, point_to_segment, turn
-from .layout import APPROXIMATE, Layout, Route, Track
+from .layout import Layout, Route, Track
 from .stock import cut_length, facing, span, straight_run
 
 RULES_DIR = Path(__file__).parent / "rules"
@@ -76,15 +76,15 @@ class Checker:
         edges = list(self.benchwork()) if self.decks else []
         faults += [f for warning, f in edges if not warning]
         warnings = [f for warning, f in edges if warning]
-        rough = sorted(t.id for t in self.layout.tracks.values() if t.kind in APPROXIMATE)
+        rough = sorted(t.id for t in self.layout.tracks.values() if t.approximate)
         notes = []
         made_for = self.rules.get("scales")
         if made_for and self.layout.scale not in made_for:
             notes.append(f"these rules are for {' and '.join(made_for)}, but the layout is "
                          f"{self.layout.scale}")
         if rough:
-            notes.append(f"{len(rough)} easement, Bezier or turntable tracks were measured as "
-                         "straight lines, so their radius was not checked")
+            notes.append(f"{len(rough)} tracks, such as turntables, were measured as straight "
+                         f"lines, so their radius was not checked: {rough}")
         if not self.decks:
             notes.append("no benchwork is drawn, so the fascia and reach were not checked, and "
                          "the walls were taken as the backdrop")
@@ -164,10 +164,14 @@ class Checker:
         for limit, found in hits.items():
             for run in self._grouped(found):
                 r, worst = min(run, key=lambda h: h[1])
+                at = r.tightest_at
+                what = "curve" if at is None else (
+                    "Bezier curve" if r.track.kind == "BEZIER" else "easement")
+                tight = "" if at is None else ", at its tightest"
                 yield _fault("minimum radius",
-                             f"{worst:g} in curve on {self.role[r.track.id]} track; "
-                             f"the minimum is {limit:g} in",
-                             [h[0].track.id for h in run], self.mid[id(r)], worst, limit)
+                             f"{round(worst, 2):g} in {what}{tight} on "
+                             f"{self.role[r.track.id]} track; the minimum is {limit:g} in",
+                             [h[0].track.id for h in run], at or self.mid[id(r)], worst, limit)
 
     def grade(self):
         top, k = self.rules["max_effective_grade"], self.rules["curve_compensation"]
@@ -487,7 +491,7 @@ class Checker:
             if t.kind in ("TURNOUT", "TURNTABLE") or not t.routes:
                 continue
             r = t.routes[0]
-            curve = f", {r.min_radius:g} in radius" if r.min_radius else ""
+            curve = f", {round(r.min_radius, 2):g} in radius" if r.min_radius else ""
             yield _fault("cut piece", f"needs a cut piece, {r.length:.2f} in{curve}", [t.id],
                          self.mid[id(r)], r.length, 0)
 

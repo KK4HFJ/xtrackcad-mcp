@@ -7,13 +7,14 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from .geometry import Arc, Line, Point, bearing, dist, norm, polar, rotate, transform, turn
+from .geometry import Arc, Bezier, Line, Point, bearing, dist, norm, polar, rotate, transform, turn
 from .xtcfile import Record, XtcFile, num, quote, tokens, unquote
 
 SNAP = 0.01             # inches between two endpoints that are to be joined
 SNAP_ANGLE = 1.0        # degrees of kink allowed in a joint
 TRACK_KINDS = {"STRAIGHT", "CURVE", "TURNOUT", "JOINT", "CORNU", "BEZIER", "TURNTABLE"}
-APPROXIMATE = {"JOINT", "CORNU", "BEZIER", "TURNTABLE"}     # drawn and measured as straight
+CURVED = {"JOINT", "CORNU", "BEZIER"}       # easements and Bezier curves
+CURVE_FIT = 0.1        # inches between a curve's ends and its endpoints, for rounding in old files
 NO_ELEV = ["0", "0.0", "0.0", "0.0", "0.0", "0", "0", "0", "0.000000"]
 ROLES = {"main": "Main", "climb": "Climb", "spur": "Spur", "siding": "Siding",
          "runaround": "Run-around", "loop": "Loop", "industry": "Industry",
@@ -48,7 +49,20 @@ def segment(line: str):
         r, cx, cy, a0, a1 = v[:5]
         arc = Arc((cx, cy), abs(r), a0, a1)
         return arc if r >= 0 else arc.reversed()
-    return Line((v[0], v[1]), (v[6], v[7]))
+    return Bezier(*((v[i], v[i + 1]) for i in (0, 2, 4, 6)))
+
+
+def segments(lines: list[str]) -> list:
+    """The track segments in a record's body. The arcs listed under a Bezier segment are
+    XTrackCAD's own approximation of it, so they are left out."""
+    out, inside = [], False
+    for line in lines:
+        word = line.split(None, 1)[0] if line.strip() else ""
+        if word in ("SUBSEGS", "SUBSEND"):
+            inside = word == "SUBSEGS"
+        elif not inside and (s := segment(line)):
+            out.append(s)
+    return out
 
 
 @dataclass
@@ -92,6 +106,12 @@ class Route:
     def min_radius(self):
         return min((s.radius for s in self.segs if s.radius), default=None)
 
+    @property
+    def tightest_at(self) -> Point | None:
+        """Where an easement or Bezier curve is tightest. On a plain curve it is all the same."""
+        s = min((s for s in self.segs if s.radius), key=lambda s: s.radius, default=None)
+        return s.tightest_at if isinstance(s, Bezier) else None
+
     def reversed(self):
         return Route(self.track, self.b, self.a, [s.reversed() for s in reversed(self.segs)])
 
@@ -124,6 +144,7 @@ class Track:
         self.extra_length = 0.0
         if self.kind == "CURVE":
             self.extra_length = float(h[12]) * 2 * math.pi * float(h[11])   # helix turns
+        self.approximate = self.kind == "TURNTABLE"     # drawn and measured as straight
         self.routes = self._routes()
 
     @classmethod
@@ -133,6 +154,17 @@ class Track:
     def save_ends(self):
         for i, e in zip(self._at, self.ends):
             self.record.lines[i] = e.line()
+
+    def repair(self):
+        """Put a curve's endpoints in XTrackCAD's order, clockwise.
+
+        Version 0.2.0 and older wrote left-hand cut curves the other way round, and XTrackCAD
+        then drew the rest of the circle.
+        """
+        if self.kind == "CURVE" and self.routes and self.routes[0].a == 1:
+            self.ends.reverse()
+            self.save_ends()
+            self.routes = self._routes()
 
     @property
     def name(self):
@@ -154,8 +186,13 @@ class Track:
         if self.kind != "TURNOUT":
             if len(self.ends) != 2:
                 return []
+            if self.kind in CURVED:
+                way = self._curve()
+                if way:
+                    return [Route(self, 0, 1, way)]
+                self.approximate = True
             return [Route(self, 0, 1, [Line(self.ends[0].pos, self.ends[1].pos)])]
-        segs = [s for s in map(segment, self.record.lines[1:]) if s]
+        segs = segments(self.record.lines[1:])
         routes, seen = [], set()
         for line in self.record.lines[1:]:
             t = tokens(line)
@@ -175,6 +212,38 @@ class Track:
                         routes.append(Route(self, a, b, way))
                 path = []
         return routes
+
+    def _curve(self) -> list | None:
+        """The true shape of an easement or Bezier track, from endpoint 0 to endpoint 1.
+
+        None if the record doesn't hold one that meets the endpoints.
+        """
+        h = self.record.head
+        try:
+            if self.kind == "JOINT":
+                # y = x^3 / 6RL from a point and heading. An S runs through that point, with
+                # its first length ahead of it and the second behind.
+                first, last, radius, length = map(float, h[8:12])
+                x0, x1 = (-last, first) if h[14] != "0" else (first, last)
+                side = -1 if h[13] != "0" else 1
+                way = [Bezier.cubic_spiral(radius * length, x0, x1)]
+                way = [Bezier(*((side * p[1], p[0]) for p in (s.p0, s.p1, s.p2, s.p3)))
+                       .moved((float(h[15]), float(h[16])), float(h[18])) for s in way]
+            elif self.kind == "BEZIER":
+                at = [float(x) for x in h[8:16]]
+                way = [Bezier(*((at[i], at[i + 1]) for i in (0, 2, 4, 6)))]
+            else:
+                way = [s for s in segments(self.record.lines[1:]) if s.length > 1e-6]
+        except (IndexError, ValueError, ZeroDivisionError):
+            return None
+        if not way:
+            return None
+        a, b = self.ends[0].pos, self.ends[1].pos
+        if dist(way[0].a, a) + dist(way[-1].b, b) > dist(way[0].a, b) + dist(way[-1].b, a):
+            way = [s.reversed() for s in reversed(way)]
+        gaps = [dist(way[0].a, a), dist(way[-1].b, b),
+                *(dist(s.b, t.a) for s, t in zip(way, way[1:]))]
+        return way if max(gaps) <= CURVE_FIT else None
 
     def _end_at(self, p: Point, within=0.05):
         best = min(range(len(self.ends)), key=lambda i: dist(self.ends[i].pos, p), default=None)
@@ -276,6 +345,7 @@ class Layout:
         for r in doc.records:
             if r.kind in TRACK_KINDS:
                 t = Track(r)
+                t.repair()
                 self.tracks[t.id] = t
 
     @classmethod
@@ -474,7 +544,10 @@ class Layout:
 
     def add_cut_track(self, length: float, radius=None, direction="right", role="main",
                       join_track=None, join_endpoint=None, x=None, y=None, angle=None) -> dict:
-        """A piece that is not in the library: straight, or curved when radius is given."""
+        """A piece that is not in the library: straight, or curved when radius is given.
+
+        A curve to the left has its endpoints the other way round: 2 is where it starts.
+        """
         self._editable()
         if length <= 0 or (radius is not None and radius <= 0):
             raise LayoutError("length and radius must be above 0")
@@ -496,7 +569,10 @@ class Layout:
         layer = self.layer_for(role)
         head = (f"{'CURVE' if radius else 'STRAIGHT'} {self._next_id()} {layer} 0 0 0 "
                 f"{self.scale} 2 {spec}")
-        return self._add(Track.build(head, [Endpoint(pos, back), Endpoint(far, end)]),
+        ends = [Endpoint(pos, back), Endpoint(far, end)]
+        if radius and direction == "left":
+            ends.reverse()      # XTrackCAD draws a curve clockwise from its first endpoint
+        return self._add(Track.build(head, ends),
                          (join_track, join_endpoint or 1))
 
     def remove_track(self, tid: int) -> dict:

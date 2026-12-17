@@ -281,6 +281,9 @@ def add_cut_track(length: float, radius: float | None = None, direction: str = "
                   y: float | None = None, angle: float | None = None) -> dict:
     """Add a piece cut to length, straight or curved. Use close_gap first.
 
+    Its endpoint 2 is the far end, except that on a curve to the left it is endpoint 1;
+    open_endpoints in the reply shows which is free.
+
     A railroad that uses stock pieces only, such as `cmt`, counts each cut piece as a fault.
     parts_list reports them separately, because they can't be bought as they are.
     """

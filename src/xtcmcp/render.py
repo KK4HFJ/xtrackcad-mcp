@@ -9,7 +9,7 @@ try:
 except ImportError:
     import cairocffi as cairo
 
-from .geometry import Arc, Line, heading, transform
+from .geometry import Arc, Bezier, Line, heading, transform
 from .layout import GAUGES, Layout, Track
 from .xtcfile import tokens, unquote
 
@@ -210,6 +210,8 @@ class Sheet:
 
 def _beside(s, offset):
     """The segment moved sideways, to its right for a positive offset."""
+    if isinstance(s, Bezier):
+        return s.beside(offset)
     if isinstance(s, Arc):
         toward = -offset if s.sweep >= 0 else offset
         return Arc(s.center, s.radius + toward, s.start, s.sweep)
@@ -227,7 +229,7 @@ def render(layout: Layout, faults=(), dpi=10.0, fmt="png", labels=False) -> byte
     sheet = Sheet(layout, dpi, fmt == "svg", labels)
     bad = {tid for f in faults for tid in f["tracks"]}
     for r in layout.doc.records:
-        if r.kind in ("DRAW", "STRUCTURE"):
+        if r.kind in ("DRAW", "STRUCTURE", "BZRLIN"):
             sheet.scenery(r)
     sheet.frame()
     for t in sorted(layout.tracks.values(), key=lambda t: t.id in bad):

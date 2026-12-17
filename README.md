@@ -286,11 +286,13 @@ it, and pass that name to `check_layout`. The copy's `scales` and `gauge` should
   track's layer name, such as "Main (deck 1.5 in)".
 - `close_gap` tries up to three pieces from each side with a straight run between them. A gap it
   can't close may still have a longer solution. Joints may be off by 0.01 in and 1 degree.
-- Easements, Bezier curves and turntables are treated as straight lines, and their radius is not
-  checked. `check_layout` says when a plan has any.
+- Easements and Bezier curves are measured along their true shape, and checked where they are tightest.
+  They can't be added here, only read from a plan made in XTrackCAD. The radius found can be smaller
+  than XTrackCAD shows, because it stores them as a few arcs that average out the tight spots.
 - Where track branches between two heights you have set, the heights in between can differ from
   XTrackCAD's. Set a height at each junction to avoid this. Unbranched runs match.
-- Turntables can't be added, so `list_parts` leaves them out.
+- Turntables can't be added, so `list_parts` leaves them out. In a plan that has one, tracks joined to
+  it are not treated as joined to each other.
 - Layouts saved in XTrackCAD's older formats are converted by XTrackCAD when opened. Without it
   they open read-only.
 - One layout is open at a time in each session.

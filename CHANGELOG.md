@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Easements, Cornu and Bezier track are measured, checked and drawn along their true shape instead of as
+  straight lines. `check_layout` compares the tightest radius with the rules and says where it is.
+  Expect new faults in a flex-track plan that passed before.
+- `render` also draws Bezier lines that are not track.
+- Fixed: XTrackCAD drew curves made with `add_cut_track` to the left as the rest of the circle. Opening
+  and saving an affected plan here repairs it. `close_gap` and library parts were never affected.
+
 ## 0.2.0
 
 - `xtrackcad_screenshot` works on Windows. XTrackCAD runs out of sight, with settings of its own, so
