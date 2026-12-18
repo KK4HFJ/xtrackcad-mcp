@@ -187,12 +187,16 @@ def test_the_ho_number_six_is_drawn_at_its_real_length(tmp_path):
 def test_the_number_six_is_listed_by_the_number_it_is_sold_by(tmp_path):
     async def go():
         async with server(tmp_path) as t:
-            await t("new_layout", title="x", width=60, height=30, scale="HO")
+            started = await t("new_layout", title="x", width=60, height=30, scale="HO")
+            assert started["server_version"] not in ("", "unknown")
             (p,) = (await t("list_parts", search="44559"))["parts"]
             assert p["number"] == "44559" and "44135" in p["also"]
             for number in ("44135", "44559"):
                 await t("add_part", part=number, x=10, y=10, angle=90)
-            await t("add_part", part="44560", x=10, y=20, angle=90)
+            got = await t("add_part", part="44560", x=10, y=20, angle=90)
+            names = {e["part"] for e in got["open_endpoints"]}
+            assert names == {"Bachmann E-Z Track #6 Left Turnout 44559",
+                             "Bachmann E-Z Track #6 Right Turnout 44560"}
             rows = {r["number"]: r for r in (await t("parts_list"))["parts"]}
             assert rows["44559"]["count"] == 2 and rows["44560"]["count"] == 1
             assert "44135 is the E-Z Command DCC version" in rows["44559"]["note"]
@@ -253,6 +257,12 @@ def test_british_libraries_build_and_check(scale, library, turnout, tmp_path):
             await t("new_layout", title="x", width=144, height=60, scale=scale, libraries=[library])
             got = await t("add_part", part=turnout, x=20, y=30, angle=90)
             await t("add_cut_track", length=40, join_track=got["track"], join_endpoint=2)
+            leg = await t("add_cut_track", length=30, join_track=got["track"], join_endpoint=3)
+            if scale == "O(Fine)":      # the 55 in diverging leg is too tight for a 7 mm main line
+                (f,) = [f for f in (await t("check_layout"))["faults"]
+                        if f["rule"] == "minimum radius"]
+                assert "give it that role" in f["message"]
+            await t("remove_track", track=leg["track"])
             await t("add_cut_track", length=30, role="siding", join_track=got["track"],
                     join_endpoint=3)
             checked = await t("check_layout")

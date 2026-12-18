@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.2
+
+- The tool hints are written next to each tool, where checkers that read the source find them.
+  The server sends the same hints as 0.4.1.
+- `new_layout`, `open_layout` and `describe` give `server_version`, and the extension's
+  description starts with its version, so you can tell which one is running.
+- A turnout curve too tight for the main line now says that its diverging leg is held to the
+  rule for the track it leads to, so a siding there should have the siding role.
+- Open endpoints on a #6 turnout name it 44559 or 44560, as the parts list does.
+
 ## 0.4.1
 
 - Every tool says whether it only reads, replaces or removes something, and can be repeated

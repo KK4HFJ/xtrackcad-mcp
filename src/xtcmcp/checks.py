@@ -180,9 +180,13 @@ class Checker:
                 what = "curve" if at is None else (
                     "Bezier curve" if r.track.kind == "BEZIER" else "easement")
                 tight = "" if at is None else ", at its tightest"
+                leg = ""
+                if len(r.track.ends) > 2 and "main" in self._roles_met(r):
+                    leg = (". A turnout's diverging leg is held to the rule for the track it "
+                           "leads to, so if that is a siding, spur or the like, give it that role")
                 yield _fault("minimum radius",
                              f"{round(worst, 2):g} in {what}{tight} on "
-                             f"{self.role[r.track.id]} track; the minimum is {limit:g} in",
+                             f"{self.role[r.track.id]} track; the minimum is {limit:g} in{leg}",
                              [h[0].track.id for h in run], at or self.mid[id(r)], worst, limit)
 
     def grade(self):

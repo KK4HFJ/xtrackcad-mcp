@@ -6,6 +6,7 @@ only inside the layouts folder: XTCMCP_DIR, or ~/xtrackcad-layouts.
 from __future__ import annotations
 
 import argparse
+from importlib import metadata
 import functools
 import inspect
 import os
@@ -42,7 +43,12 @@ Any endpoint that lands within 0.01 in of another open one is joined to it autom
 near_misses lists ones that came close. To meet an existing endpoint,
 use close_gap, which finds stock pieces that fit. Nothing is written to disk until save_layout."""
 
-mcp = MCPServer("xtrackcad", instructions=INSTRUCTIONS)
+try:
+    VERSION = metadata.version("xtrackcad-mcp")
+except metadata.PackageNotFoundError:   # run from a source folder that was never installed
+    VERSION = "unknown"
+
+mcp = MCPServer("xtrackcad", version=VERSION, instructions=INSTRUCTIONS)
 
 
 class State:
@@ -141,26 +147,16 @@ def current() -> Layout:
     return _state.get().layout
 
 
-# What each tool does to the open layout and the layouts folder, as (read only, destructive,
-# idempotent). Destructive: it replaces or removes something that was there. No tool reaches
-# the internet, so none is open-world.
-HINTS = {
-    "list_parts": (True, False, True), "describe": (True, False, True),
-    "check_layout": (True, False, True), "parts_list": (True, False, True),
-    "profile": (True, False, True), "render": (True, False, True),
-    "xtrackcad_screenshot": (True, False, True),
-    "new_layout": (False, True, True), "open_layout": (False, True, True),
-    "save_layout": (False, True, True), "remove_track": (False, True, True),
-    "set_elevation": (False, True, True), "set_deck_thickness": (False, True, True),
-    "set_benchwork": (False, True, True), "ease_grades": (False, False, True),
-    "add_part": (False, False, False), "add_cut_track": (False, False, False),
-    "close_gap": (False, False, False), "mark_access": (False, False, False),
-}
+def tool(hints: ToolAnnotations):
+    """Register a tool with its hints. No tool reaches the internet, so none is open-world.
+
+    Destructive means it replaces or removes something that was there. ToolError is the only
+    kind of error whose message reaches the client.
+    """
+    return lambda fn: _register(fn, hints)
 
 
-def tool(fn):
-    """Register a tool. ToolError is the only kind whose message reaches the client."""
-    read_only, destructive, idempotent = HINTS[fn.__name__]
+def _register(fn, hints: ToolAnnotations):
     @functools.wraps(fn)
     def wrapped(ctx, **kwargs):
         try:
@@ -176,8 +172,6 @@ def tool(fn):
     del wrapped.__wrapped__
     wrapped.__signature__ = sig.replace(parameters=[*sig.parameters.values(), ctx])
     wrapped.__annotations__ = {**fn.__annotations__, "ctx": Context}
-    hints = ToolAnnotations(read_only_hint=read_only, destructive_hint=destructive,
-                            idempotent_hint=idempotent, open_world_hint=False)
     return mcp.tool(structured_output=False, annotations=hints)(wrapped)
 
 
@@ -194,7 +188,8 @@ def in_xtrackcad(job, dpi: float = 10):
             return job(app, Path(d))
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                      openWorldHint=False))
 def list_parts(search: str = "", library: str = "") -> dict:
     """List the parts in a library, optionally only those containing the search words.
 
@@ -221,7 +216,8 @@ def list_parts(search: str = "", library: str = "") -> dict:
             "parts": found, "other_libraries": others}
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                      openWorldHint=False))
 def new_layout(title: str, width: float, height: float, scale: str = "On30",
                libraries: list[str] | None = None) -> dict:
     """Start an empty layout in a room width x height inches, replacing the open one.
@@ -234,7 +230,8 @@ def new_layout(title: str, width: float, height: float, scale: str = "On30",
     return describe_current()
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                      openWorldHint=False))
 def open_layout(name: str, example: bool = False, libraries: list[str] | None = None) -> dict:
     """Open a saved layout, or with example=true one of XTrackCAD's own examples.
 
@@ -265,7 +262,8 @@ def open_layout(name: str, example: bool = False, libraries: list[str] | None = 
             **describe_current()}
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                      openWorldHint=False))
 def save_layout(name: str, overwrite: bool = False) -> dict:
     """Write the open layout to the layouts folder as NAME.xtc."""
     path = inside(name if name.lower().endswith(".xtc") else f"{name}.xtc")
@@ -280,7 +278,8 @@ def save_layout(name: str, overwrite: bool = False) -> dict:
     return {"saved": str(path), "bytes": len(data)}
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+                      openWorldHint=False))
 def add_part(part: str, role: str = "main", leg: int = 1, join_track: int | None = None,
              join_endpoint: int | None = None, x: float | None = None, y: float | None = None,
              angle: float | None = None) -> dict:
@@ -304,7 +303,8 @@ def add_part(part: str, role: str = "main", leg: int = 1, join_track: int | None
     return {**result, "warning": doubt} if doubt else result
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+                      openWorldHint=False))
 def add_cut_track(length: float, radius: float | None = None, direction: str = "right",
                   role: str = "main", join_track: int | None = None,
                   join_endpoint: int | None = None, x: float | None = None,
@@ -321,7 +321,8 @@ def add_cut_track(length: float, radius: float | None = None, direction: str = "
                                          join_endpoint, x, y, angle))
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+                      openWorldHint=False))
 def close_gap(from_track: int, from_endpoint: int, to_track: int, to_endpoint: int,
               role: str = "main", turnouts: bool = False, rules: str = "",
               add: bool = True) -> dict:
@@ -336,13 +337,15 @@ def close_gap(from_track: int, from_endpoint: int, to_track: int, to_endpoint: i
                                  role, optional_rules(rules), turnouts, add))
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                      openWorldHint=False))
 def remove_track(track: int) -> dict:
     """Remove one track. Its neighbors' endpoints become open."""
     return after(current().remove_track(track))
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                      openWorldHint=False))
 def set_elevation(track: int, endpoint: int, height: float | None = None) -> dict:
     """Set the height in inches of an endpoint, or clear it by leaving height out.
 
@@ -351,7 +354,8 @@ def set_elevation(track: int, endpoint: int, height: float | None = None) -> dic
     return after(current().set_elevation(track, endpoint, height))
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True,
+                      openWorldHint=False))
 def ease_grades(length: float | None = None, rules: str = "") -> dict:
     """Mark a vertical easement, a smooth curve from one grade to the next, at every change of grade.
 
@@ -368,7 +372,8 @@ def ease_grades(length: float | None = None, rules: str = "") -> dict:
     return {"easements": easements.mark(current(), limits, length)}
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                      openWorldHint=False))
 def set_deck_thickness(track: int, thickness: float | None = None) -> dict:
     """Set how thick the bridge or deck under one track is, for the overhead clearance check.
 
@@ -379,7 +384,8 @@ def set_deck_thickness(track: int, thickness: float | None = None) -> dict:
     return after(current().set_deck(track, thickness))
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                      openWorldHint=False))
 def set_benchwork(deck: str, railhead: float, fascia: list[list[float]],
                   backdrop: list[list[float]], railhead_to: float | None = None) -> dict:
     """Draw a deck's front edge (fascia) and back edge (backdrop), each a list of [x, y] points.
@@ -392,7 +398,8 @@ def set_benchwork(deck: str, railhead: float, fascia: list[list[float]],
     return {"benchwork": describe_decks()}
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+                      openWorldHint=False))
 def mark_access(deck: str, x: float, y: float, width: float, depth: float,
                 kind: str = benchwork.KINDS[0]) -> dict:
     """Mark a spot on a deck where track can be reached another way than over the fascia.
@@ -437,7 +444,7 @@ def describe_current() -> dict:
                                      for i, e in enumerate(t.ends)]})
     box = lay.bounds()
     note = {} if lay.parts else {"note": no_parts(lay.scale)}
-    return {**note, "title": lay.doc.value("TITLE1"), "scale": lay.scale, "room": lay.room,
+    return {**note, "server_version": VERSION, "title": lay.doc.value("TITLE1"), "scale": lay.scale, "room": lay.room,
             "libraries": [library_contents(p) for p in _state.get().libraries],
             "track_count": len(tracks), "length_by_role": length,
             "track_area": [round(v, 3) for v in box] if box else None,
@@ -445,13 +452,15 @@ def describe_current() -> dict:
             "tracks": tracks, "open_endpoints": lay.open_ends()}
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                      openWorldHint=False))
 def describe() -> dict:
     """Describe the open layout: every track, its joints and heights, and the open endpoints."""
     return describe_current()
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                      openWorldHint=False))
 def check_layout(rules: str = "") -> dict:
     """Check the open layout against a rule set.
 
@@ -465,19 +474,22 @@ def check_layout(rules: str = "") -> dict:
     return checks.check(current(), rules)
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                      openWorldHint=False))
 def parts_list() -> dict:
     """Count the parts used, with track cut to length listed separately."""
     return current().parts_list()
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                      openWorldHint=False))
 def profile(start_track: int, start_endpoint: int, to_track: int) -> dict:
     """Heights and grades along the shortest run that leaves start_track by start_endpoint."""
     return checks.profile(current(), start_track, start_endpoint, to_track)
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                      openWorldHint=False))
 def render(dpi: float = 10, labels: bool = False, show_faults: bool = True,
            rules: str = "", format: str = "png"):
     """Draw the open layout. Faults are red and circled; labels=true adds track numbers."""
@@ -487,7 +499,8 @@ def render(dpi: float = 10, labels: bool = False, show_faults: bool = True,
     return data.decode("utf-8") if format == "svg" else Image(data=data, format="png")
 
 
-@tool
+@tool(ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                      openWorldHint=False))
 def xtrackcad_screenshot(dpi: float = 10):
     """Have the real XTrackCAD open the layout and export a picture of it. Takes ~10 s.
 

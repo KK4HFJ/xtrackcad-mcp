@@ -206,7 +206,11 @@ class Track:
 
     @property
     def name(self):
-        return self.title.replace("\t", " ").strip() or self.kind.capitalize()
+        name = self.title.replace("\t", " ").strip() or self.kind.capitalize()
+        maker, _, number = name.rpartition(" ")
+        if "E-Z Track" in maker and number in PLAIN_NUMBERS:      # say it as it is sold
+            name = f"{maker} {PLAIN_NUMBERS[number]}"
+        return name
 
     def _across(self) -> list[Route]:
         """The ways straight across a turntable, between exits opposite each other."""

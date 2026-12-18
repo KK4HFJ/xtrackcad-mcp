@@ -26,8 +26,12 @@ def build(folder: Path) -> Path:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name, path in contents().items():
             # A fixed date, so the same source always makes the same file.
-            z.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), path.read_bytes(),
-                       zipfile.ZIP_DEFLATED)
+            data = path.read_bytes()
+            if name == "manifest.json":         # the version, where the Extensions page shows it
+                m = json.loads(data)
+                m["description"] = f"{version}: {m['description']}"
+                data = (json.dumps(m, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+            z.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
     return out
 
 
