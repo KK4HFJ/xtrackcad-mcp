@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- Rule sets for O and OO: `o-us-default` (1:48, from NMRA RP-11 and RP-7.1), `o-uk-default` (British
+  7 mm, from the Gauge O Guild manual) and `oo-default`. `check_layout` picks one by the layout's scale;
+  use XTrackCAD's "O(Fine)" for British 7 mm.
+- The HO E-Z Track #6 turnouts are 15.5 in long, as in On30, instead of XTrackCAD's 11.5 in with a
+  warning. `close_gap` now uses them in HO. Expect HO plans to change where they have #6 turnouts.
+- The #6 turnouts are listed and counted as 44559 and 44560, the plain versions; XTrackCAD's 44135
+  and 44136 are the E-Z Command DCC versions. Either number finds them.
+
 ## 0.3.1
 
 - Turntables can be added: `list_parts` shows those in XTrackCAD's libraries, such as Bachmann E-Z Track

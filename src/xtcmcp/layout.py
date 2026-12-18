@@ -15,6 +15,9 @@ SNAP = 0.01             # inches between two endpoints that are to be joined
 SNAP_ANGLE = 1.0        # degrees of kink allowed in a joint
 TRACK_KINDS = {"STRAIGHT", "CURVE", "TURNOUT", "JOINT", "CORNU", "BEZIER", "TURNTABLE"}
 CURVED = {"JOINT", "CORNU", "BEZIER"}       # easements and Bezier curves
+# Bachmann sells the plain nickel-silver #6 turnouts as these numbers. XTrackCAD's 44135 and
+# 44136 are the E-Z Command DCC versions, with the same track and a decoder.
+PLAIN_NUMBERS = {"44135": "44559", "44136": "44560"}
 TURNTABLE = re.compile(r"turn ?table|drehscheibe", re.I)      # in a part's name
 WHITE = "16777215"      # XTrackCAD's libraries draw a turntable's bridge in it, to hide it
 CURVE_FIT = 0.1        # inches between a curve's ends and its endpoints, for rounding in old files
@@ -25,7 +28,9 @@ ROLES = {"main": "Main", "climb": "Climb", "spur": "Spur", "siding": "Siding",
 
 # Track gauge in inches for the common scales. Others are drawn and measured as HO.
 GAUGES = {"HO": 0.6496, "OO": 0.6496, "On30": 0.6496, "N": 0.3543, "HOn30": 0.3543, "HOn3": 0.413,
-          "TT": 0.472, "S": 0.875, "O": 1.25, "On3": 0.75, "Z": 0.256, "G": 1.77}
+          "TT": 0.472, "S": 0.875, "O": 1.25, "On3": 0.75, "Z": 0.256, "G": 1.77,
+          "EM": 0.7165, "P4": 0.7413, "P48": 1.177, "O(Fine)": 1.25, "O(EU)": 1.25,
+          "O(SpecialFine)": 1.2283, "ScaleSeven": 1.2992}
 
 
 class LayoutError(ValueError):
@@ -345,16 +350,17 @@ class Part:
         return self._field(2)
 
     @property
-    def doubt(self) -> str:
-        """Why not to trust this part.
+    def plain_number(self) -> str:
+        """The number to buy it by, where the library's is a different version of it."""
+        return PLAIN_NUMBERS.get(self.number, "") if "E-Z Track" in self.maker else ""
 
-        XTrackCAD draws N straight 44883, "15 in", 10 in long, and the HO E-Z Track #6
-        turnouts 11.5 in long, though owners measure 15.5 in. See NO6 in library.py.
-        """
-        if (self.number in ("44135", "44136") and "E-Z Track" in self.maker
-                and dist(self.ends[0].pos, self.ends[1].pos) < 15):
-            return ("XTrackCAD draws this #6 turnout 11.5 in long, but owners measure 15.5 in; "
-                    "measure one before you rely on the plan")
+    @property
+    def numbers(self) -> list[str]:
+        return [n for n in (self.plain_number, self.number) if n]
+
+    @property
+    def doubt(self) -> str:
+        """Why not to trust this part. XTrackCAD draws N straight 44883, "15 in", 10 in long."""
         m = re.search(r'\bStraight ([\d.]+)(?:"|in)$', self.description)
         if not m or len(self.ends) != 2:
             return ""
@@ -379,11 +385,26 @@ def load_library(path) -> list[Part]:
         ends = [Endpoint((float(t[1]), float(t[2])), norm(float(t[3])))
                 for t in map(tokens, r.lines[1:]) if t and t[0] == "E"]
         body = [x for x in r.lines[1:] if x.strip() and not re.match(r"\s*(E\s|END)", x)]
-        part = Part(title, section, ends, body, options)
+        part = _real_six(Part(title, section, ends, body, options))
         if options and not part.turntable:      # double slips and other special parts
             continue
         parts.append(part)
     return parts
+
+
+def _real_six(part: Part) -> Part:
+    """XTrackCAD draws the HO E-Z Track #6 turnouts 11.5 in long; they are 15.5 in. Redraw them
+    as setup-library does for On30. See NO6 in library.py."""
+    from .library import NO6, number_six
+    side = NO6.get(part.number)
+    if (not side or "E-Z Track" not in part.maker or len(part.ends) != 3
+            or dist(part.ends[0].pos, part.ends[1].pos) > 15):
+        return part
+    lines = [x for x in number_six(side).split("\n") if x.strip() != "END"]
+    ends = [Endpoint((float(t[1]), float(t[2])), norm(float(t[3])))
+            for t in map(tokens, lines) if t[0] == "E"]
+    return Part(part.title, part.section, ends, [x for x in lines if tokens(x)[0] != "E"],
+                part.options)
 
 
 def find_part(parts: list[Part], query: str) -> Part:
@@ -393,8 +414,8 @@ def find_part(parts: list[Part], query: str) -> Part:
 
     def title(p):
         return p.title.lower().replace("\t", " ")
-    found = [p for p in parts if q in (p.number.lower(), p.description.lower())]
-    found = found or [p for p in parts if q in p.number.lower().split("/")]
+    found = [p for p in parts if q in (*(n.lower() for n in p.numbers), p.description.lower())]
+    found = found or [p for p in parts if any(q in n.lower().split("/") for n in p.numbers)]
     found = found or [p for p in parts if all(w in title(p).split() for w in words)]
     found = found or [p for p in parts if all(w in title(p) for w in words)]
     if len(found) == 1:
@@ -402,7 +423,7 @@ def find_part(parts: list[Part], query: str) -> Part:
     if not found:
         raise LayoutError(f"no part matches {query!r}; use list_parts to see them")
     raise LayoutError(f"{query!r} matches {len(found)} parts: "
-                      + "; ".join(f"{p.description} ({p.number})" for p in found[:12]))
+                      + "; ".join(f"{p.description} ({p.plain_number or p.number})" for p in found[:12]))
 
 
 class Layout:
@@ -785,7 +806,12 @@ class Layout:
         rows = []
         for title, n in sorted(library.items()):
             maker, desc, number = (title.split("\t") + ["", ""])[:3]
-            rows.append({"count": n, "maker": maker, "part": desc, "number": number})
+            row = {"count": n, "maker": maker, "part": desc, "number": number}
+            plain = Part(title, "", [], []).plain_number
+            if plain:
+                row.update(number=plain, note=f"plain version; {number} is the E-Z Command DCC "
+                                              "version, with the same track and a decoder")
+            rows.append(row)
         return {"parts": rows, "cut_pieces": cut}
 
     def bounds(self):

@@ -107,7 +107,8 @@ def test_sidings_say_how_many_cars_they_hold():
         assert spot["role"] == "siding" and spot["cars"] == int(spot["length"] / size)
 
 
-@pytest.mark.parametrize("scale,gauge", [("On30", 0.6496), ("HO", 0.6496), ("N", 0.3543)])
+@pytest.mark.parametrize("scale,gauge", [("On30", 0.6496), ("HO", 0.6496), ("N", 0.3543),
+                                         ("OO", 0.6496), ("O", 1.25), ("O(Fine)", 1.25)])
 def test_rail_distance_follows_the_gauge(scale, gauge):
     lay = Layout.new("x", 60, 30, scale=scale)
     lay.add_cut_track(10, x=20, y=0.5, angle=90)
@@ -117,21 +118,38 @@ def test_rail_distance_follows_the_gauge(scale, gauge):
 
 def test_presets_are_complete_and_say_where_values_come_from():
     cmt = load_rules("cmt")
-    for name in ("ho-default", "n-default"):
+    cited = {"ho-default": "NMRA RP-7.1", "n-default": "NMRA RP-7.1", "o-us-default": "NMRA RP-7.1",
+             "o-uk-default": "Gauge O Guild", "oo-default": "Streamline"}
+    for name, source in cited.items():
         rules = json.loads((RULES_DIR / f"{name}.json").read_text("utf-8"))
         assert set(cmt) <= set(rules) and set(cmt["min_radius"]) == set(rules["min_radius"])
         assert "Check every value" in rules["note"]
         assert rules["max_reach_in"] == cmt["max_reach_in"]         # people, not trains
-        for key in ("track_centers", "overhead_clearance"):
-            assert "NMRA RP-7.1" in rules["sources"][key]
+        assert source in rules["sources"]["track_centers"]
+        assert rules["sources"]["min_radius"] and rules["sources"]["overhead_clearance"]
+        assert rules["fouling_distance"] == rules["track_centers"]
 
 
 def test_rules_for_another_scale_are_pointed_out():
     lay = n_kato()
     assert not any("these rules are for" in n for n in check(lay)["notes"])
     assert "these rules are for HO, but the layout is N" in check(lay, "ho-default")["notes"]
-    with pytest.raises(ValueError, match="no included rule set for O scale"):
-        check(Layout.new("x", 60, 30, scale="O"))
+    with pytest.raises(ValueError, match="no included rule set for S scale"):
+        check(Layout.new("x", 60, 30, scale="S"))
+    assert "these rules are for O(Fine)" in check(Layout.new("x", 60, 30, scale="O"),
+                                                    "o-uk-default")["notes"][0]
+
+
+@pytest.mark.parametrize("scale, rules, main", [
+    ("O", "US O", 40), ("P48", "US O", 40), ("O(Fine)", "British 7 mm O", 72),
+    ("ScaleSeven", "British 7 mm O", 72), ("OO", "British OO", 19.88)])
+def test_o_and_oo_have_rule_sets_of_their_own(scale, rules, main):
+    lay = Layout.new("x", 200, 100, scale=scale)
+    lay.add_cut_track(30, radius=main - 0.5, x=50, y=50, angle=90)
+    got = check(lay)
+    assert got["rules"].startswith(rules) and not any("these rules are for" in n for n in got["notes"])
+    (f,) = [f for f in got["faults"] if f["rule"] == "minimum radius"]
+    assert f["limit"] == main
 
 
 def test_n_parts_with_inch_marks_in_their_names_are_read():
@@ -147,18 +165,38 @@ def test_a_part_drawn_at_the_wrong_length_is_not_used_to_fill_gaps():
     assert "44815" in used and "44883" not in used
 
 
-def test_the_short_ho_number_six_is_warned_about(tmp_path):
+def test_the_ho_number_six_is_drawn_at_its_real_length(tmp_path):
+    """15.5 in, measured on a 44560 and in Model Railroader's review; XTrackCAD has 11.5."""
     parts = load_library(EZ_HO)
-    assert {p.number for p in parts if p.doubt} == {"44135", "44136"}
-    assert not {"44135", "44136"} & {m.part.number for m in moves(parts, turnouts=True)}
+    assert not [p for p in parts if p.doubt]
+    assert {"44135", "44136"} <= {m.part.number for m in moves(parts, turnouts=True)}
 
     async def go():
         async with server(tmp_path) as t:
-            for scale, short in (("HO", True), ("On30", False)):
+            ends = {}
+            for scale in ("HO", "On30"):
                 await t("new_layout", title="x", width=60, height=30, scale=scale)
-                got = await t("add_part", part="44135", x=10, y=10, angle=90)
-                assert ("owners measure 15.5 in" in got.get("warning", "")) == short
-                assert "warning" not in await t("add_part", part="44501", x=10, y=20, angle=90)
+                got = await t("add_part", part="44560", x=10, y=10, angle=90)
+                assert "warning" not in got
+                ends[scale] = [(e["x"], e["y"]) for e in got["open_endpoints"]]
+                assert ends[scale][1] == (25.5, 10)
+            assert ends["HO"] == ends["On30"]
+    asyncio.run(go())
+
+
+def test_the_number_six_is_listed_by_the_number_it_is_sold_by(tmp_path):
+    async def go():
+        async with server(tmp_path) as t:
+            await t("new_layout", title="x", width=60, height=30, scale="HO")
+            (p,) = (await t("list_parts", search="44559"))["parts"]
+            assert p["number"] == "44559" and "44135" in p["also"]
+            for number in ("44135", "44559"):
+                await t("add_part", part=number, x=10, y=10, angle=90)
+            await t("add_part", part="44560", x=10, y=20, angle=90)
+            rows = {r["number"]: r for r in (await t("parts_list"))["parts"]}
+            assert rows["44559"]["count"] == 2 and rows["44560"]["count"] == 1
+            assert "44135 is the E-Z Command DCC version" in rows["44559"]["note"]
+            assert "44135" not in rows and "44136" not in rows
     asyncio.run(go())
 
 
@@ -200,4 +238,43 @@ def test_our_picture_agrees_with_xtrackcads(build, file, tmp_path):
                 (r.length for r in lay.tracks[i].routes), default=0)))
             less = await t("render", show_faults=False)
             assert min(agreement(less, theirs, pale=235)) < 0.99
+    asyncio.run(go())
+
+
+BRITISH = [("O(Fine)", "O-Peco-Bullhead", "SLE-792BH"), ("O", "O-Peco-Code 124 Setrack", "ST-U750"),
+           ("O", "O-Peco-Code 143 FlatBottom", "SLE-791FB"), ("OO", "OO-Peco-Code75Bullhead", "SL-U1196")]
+
+
+@pytest.mark.parametrize("scale, library, turnout", BRITISH)
+def test_british_libraries_build_and_check(scale, library, turnout, tmp_path):
+    """Peco's O and OO ranges, through the tools, as a modeller would use them."""
+    async def go():
+        async with server(tmp_path) as t:
+            await t("new_layout", title="x", width=144, height=60, scale=scale, libraries=[library])
+            got = await t("add_part", part=turnout, x=20, y=30, angle=90)
+            await t("add_cut_track", length=40, join_track=got["track"], join_endpoint=2)
+            await t("add_cut_track", length=30, role="siding", join_track=got["track"],
+                    join_endpoint=3)
+            checked = await t("check_layout")
+            assert {f["rule"] for f in checked["faults"]} == {"open end"}
+            assert not any("these rules are for" in n for n in checked["notes"])
+    asyncio.run(go())
+
+
+@real
+def test_xtrackcad_draws_a_british_o_plan_the_same(tmp_path):
+    async def go():
+        async with server(tmp_path) as t:
+            await t("new_layout", title="7mm", width=144, height=60, scale="O(Fine)",
+                    libraries=["O-Peco-Bullhead"])
+            a = (await t("add_part", part="SLE-792BH", x=20, y=30, angle=90))["track"]
+            await t("add_cut_track", length=40, join_track=a, join_endpoint=2)
+            await t("add_cut_track", length=50, radius=72, join_track=a, join_endpoint=3)
+            ours = await t("render", show_faults=False)
+            theirs = await t("xtrackcad_screenshot")
+            OUT.mkdir(exist_ok=True)
+            (OUT / "british-o-render.png").write_bytes(ours)
+            (OUT / "british-o-xtrackcad.png").write_bytes(theirs)
+            got = agreement(ours, theirs, pale=235)
+            assert min(got) > 0.98, got
     asyncio.run(go())

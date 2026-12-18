@@ -1,0 +1,68 @@
+{
+  "name": "British OO defaults (1:76.2)",
+  "note": "Starting defaults, not a standard. Check every value against your own locomotives, rolling stock and track before you build.",
+  "scales": [
+    "OO"
+  ],
+  "gauge": 0.6496,
+  "min_radius": {
+    "main": 19.88,
+    "climb": 19.88,
+    "gate": 19.88,
+    "loop": 17.24,
+    "runaround": 17.24,
+    "siding": 17.24,
+    "spur": 17.24,
+    "industry": 17.24,
+    "cassette": 17.24
+  },
+  "max_effective_grade": 2.75,
+  "curve_compensation": 32,
+  "level_roles": [
+    "spur",
+    "industry",
+    "cassette",
+    "gate"
+  ],
+  "level_tolerance": 0.05,
+  "vertical_easement_in": 14,
+  "grade_change_tolerance": 0.3,
+  "runaround_clear": 20,
+  "fouling_distance": 2,
+  "overhead_clearance": 2.2,
+  "deck_thickness_in": 1,
+  "min_fascia_in": 1.5,
+  "min_backdrop_in": 1.5,
+  "max_reach_in": [
+    [
+      36,
+      24
+    ],
+    [
+      54,
+      18
+    ]
+  ],
+  "track_centers": 2,
+  "car_spot_in": 3,
+  "stock_pieces_only": false,
+  "closed_end_parts": [
+    "bumper",
+    "buffer"
+  ],
+  "open_end_roles": [
+    "cassette"
+  ],
+  "sources": {
+    "min_radius": "Set-track sizes, measured to the track center: 2nd radius, 438 mm (17.2 in), is the usual minimum for modern locomotives and stock (scalemodelscenery.co.uk, 'What is the minimum curve radius for OO gauge track?'); many steam locomotives need 3rd radius, 505 mm (19.9 in), used here on the main.",
+    "track_centers": "Peco Streamline sets double track 50 to 51 mm apart (Wikipedia, 'OO gauge'; scalemodelscenery.co.uk). Hornby and Peco Setrack use about 67 mm. Curves need more.",
+    "fouling_distance": "Same as track_centers.",
+    "overhead_clearance": "The W6A loading gauge, over most of Britain's network, is 3965 mm above the rail, 52 mm (2.05 in) at 1:76.2. 2.2 in leaves a little room; it is this project's figure, not a standard.",
+    "max_effective_grade": "Peco's FAQ: the steepest gradient it recommends is 1 in 36 (2.78%).",
+    "gauge": "16.5 mm, as HO.",
+    "curve_compensation": "The HO rule of thumb, 32 / radius; OO has the same gauge.",
+    "car_spot_in": "A four-wheel wagon of about 5.3 m over buffers, 2.75 in, rounded up. Use your own longest.",
+    "max_reach_in": "Same in every scale: it depends on the person, not the trains.",
+    "everything else": "This project's own starting values, from no standard."
+  }
+}

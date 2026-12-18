@@ -1,0 +1,71 @@
+{
+  "name": "British 7 mm O defaults (1:43.5)",
+  "note": "Starting defaults, not a standard. Check every value against your own locomotives, rolling stock and track before you build.",
+  "scales": [
+    "O(Fine)",
+    "ScaleSeven",
+    "O(SpecialFine)"
+  ],
+  "gauge": 1.25,
+  "min_radius": {
+    "main": 72,
+    "climb": 72,
+    "gate": 72,
+    "loop": 36,
+    "runaround": 36,
+    "siding": 36,
+    "spur": 36,
+    "industry": 36,
+    "cassette": 36
+  },
+  "max_effective_grade": 2.75,
+  "curve_compensation": 62,
+  "level_roles": [
+    "spur",
+    "industry",
+    "cassette",
+    "gate"
+  ],
+  "level_tolerance": 0.05,
+  "vertical_easement_in": 24,
+  "grade_change_tolerance": 0.3,
+  "runaround_clear": 36,
+  "fouling_distance": 3.15,
+  "overhead_clearance": 3.75,
+  "deck_thickness_in": 1,
+  "min_fascia_in": 2,
+  "min_backdrop_in": 2,
+  "max_reach_in": [
+    [
+      36,
+      24
+    ],
+    [
+      54,
+      18
+    ]
+  ],
+  "track_centers": 3.15,
+  "car_spot_in": 5,
+  "stock_pieces_only": false,
+  "closed_end_parts": [
+    "bumper",
+    "buffer"
+  ],
+  "open_end_roles": [
+    "cassette"
+  ],
+  "sources": {
+    "min_radius": "Gauge O Guild manual, Part 2 Section 1, Table 1: main line 1.8 m (72 in), for locos to 6 m rigid wheelbase and bogie stock to 21 m; minor branch or early main line 1.22 m (48 in); light railway or goods sidings 0.915 m (36 in). It adds at least 30% where stock is propelled with buffers in contact. For a minor branch, set main and climb to 48 in.",
+    "track_centers": "Gauge O Guild manual, Part 2 Section 1.3: 80 mm between running lines, 90 mm for sidings, good on curves above 2 m radius.",
+    "fouling_distance": "Same as track_centers.",
+    "overhead_clearance": "The W6A loading gauge, over most of Britain's network, is 3965 mm above the rail, 91 mm (3.59 in) at 1:43.5. 3.75 in leaves a little room; it is this project's figure, not a standard.",
+    "max_effective_grade": "Peco's FAQ: the steepest gradient it recommends is 1 in 36 (2.78%).",
+    "min_fascia_in, min_backdrop_in": "Gauge O Guild manual: model vehicles up to 65 mm wide, 32.5 mm (1.28 in) each side of the track center. 2 in from the rail is this project's figure.",
+    "gauge": "32 mm nominal; XTrackCAD's O(Fine) is 1.25 in.",
+    "curve_compensation": "The HO rule of thumb, 32 / radius, scaled up by the gauge.",
+    "car_spot_in": "A four-wheel wagon of about 5.3 m over buffers, 4.8 in, rounded up. Use your own longest.",
+    "max_reach_in": "Same in every scale: it depends on the person, not the trains.",
+    "everything else": "This project's own starting values, from no standard."
+  }
+}

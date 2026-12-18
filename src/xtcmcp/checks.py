@@ -29,7 +29,9 @@ def rule_names() -> list[str]:
 
 def default_rules(scale: str) -> str | None:
     """The included rule set for a scale, if there is one."""
-    return {"On30": "cmt", "HO": "ho-default", "N": "n-default"}.get(scale)
+    return {"On30": "cmt", "HO": "ho-default", "N": "n-default", "OO": "oo-default",
+            "O": "o-us-default", "P48": "o-us-default", "O(Fine)": "o-uk-default",
+            "ScaleSeven": "o-uk-default", "O(SpecialFine)": "o-uk-default"}.get(scale)
 
 
 def rules_for(layout: Layout, name: str = "") -> dict:

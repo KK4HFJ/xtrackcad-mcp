@@ -189,11 +189,13 @@ def list_parts(search: str = "", library: str = "") -> dict:
         return {"library": library, "count": 0, "parts": [], "note": NO_LIBRARY,
                 "other_libraries": others}
     words = search.lower().split()
-    found = [{"part": p.description, "number": p.number, "maker": p.maker, "section": p.section,
+    found = [{"part": p.description, "number": p.plain_number or p.number, "maker": p.maker,
+              "section": p.section,
+              **({"also": f"{p.number}, the E-Z Command DCC version"} if p.plain_number else {}),
               "endpoints": [[round(e.pos[0], 3), round(e.pos[1], 3), round(e.angle, 3)]
                             for e in p.ends], **({"warning": p.doubt} if p.doubt else {})}
              for p in load_library(library_path(library))
-             if all(w in f"{p.title} {p.section}".lower() for w in words)]
+             if all(w in f"{p.title} {p.plain_number} {p.section}".lower() for w in words)]
     return {"library": library_contents(library_path(library)), "count": len(found),
             "parts": found, "other_libraries": others}
 
@@ -204,7 +206,8 @@ def new_layout(title: str, width: float, height: float, scale: str = "On30",
     """Start an empty layout in a room width x height inches, replacing the open one.
 
     scale is XTrackCAD's name for it: On30, HO or N have an E-Z Track library and a rule set
-    that are used by default. For other track, give `libraries` names from list_parts.
+    that are used by default. O (US 1:48), O(Fine) (British 7 mm) and OO have a rule set but no
+    default library. For other track, give `libraries` names from list_parts.
     """
     _state.get().layout = Layout.new(title, width, height, use_libraries(libraries, scale), scale)
     return describe_current()
@@ -260,7 +263,7 @@ def save_layout(name: str, overwrite: bool = False) -> dict:
 def add_part(part: str, role: str = "main", leg: int = 1, join_track: int | None = None,
              join_endpoint: int | None = None, x: float | None = None, y: float | None = None,
              angle: float | None = None) -> dict:
-    """Add a library part, found by number ("44135") or words ("#6 left turnout").
+    """Add a library part, found by number ("44559") or words ("#6 left turnout").
 
     Give join_track and join_endpoint to attach it to an open endpoint, or x, y and angle to
     place it freely. `leg` is the part's own endpoint that goes there. To curve the other way,
@@ -432,8 +435,9 @@ def check_layout(rules: str = "") -> dict:
     """Check the open layout against a rule set.
 
     Without `rules` it uses the one for the layout's scale: `cmt` for On30 (the Chilkoot Mining
-    & Timber, an example), `ho-default` or `n-default`. The last two are starting points: tell
-    the user to check them against their own equipment.
+    & Timber, an example), `ho-default`, `n-default`, `o-us-default` for O, `o-uk-default` for
+    O(Fine) or `oo-default` for OO. All but `cmt` are starting points: tell the user to check them
+    against their own equipment.
 
     Fascia, backdrop and reach are checked once set_benchwork has drawn the decks.
     """

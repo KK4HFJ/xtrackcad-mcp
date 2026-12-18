@@ -1,0 +1,69 @@
+{
+  "name": "US O defaults (1:48)",
+  "note": "Starting defaults, not a standard. Check every value against your own locomotives, rolling stock and track before you build.",
+  "scales": [
+    "O",
+    "P48"
+  ],
+  "gauge": 1.25,
+  "min_radius": {
+    "main": 40,
+    "climb": 40,
+    "gate": 40,
+    "loop": 32.5,
+    "runaround": 32.5,
+    "siding": 32.5,
+    "spur": 32.5,
+    "industry": 32.5,
+    "cassette": 32.5
+  },
+  "max_effective_grade": 3,
+  "curve_compensation": 62,
+  "level_roles": [
+    "spur",
+    "industry",
+    "cassette",
+    "gate"
+  ],
+  "level_tolerance": 0.05,
+  "vertical_easement_in": 22,
+  "grade_change_tolerance": 0.3,
+  "runaround_clear": 55,
+  "fouling_distance": 3.5,
+  "overhead_clearance": 5.75,
+  "deck_thickness_in": 1,
+  "min_fascia_in": 2.5,
+  "min_backdrop_in": 2.5,
+  "max_reach_in": [
+    [
+      36,
+      24
+    ],
+    [
+      54,
+      18
+    ]
+  ],
+  "track_centers": 3.5,
+  "car_spot_in": 11,
+  "stock_pieces_only": false,
+  "closed_end_parts": [
+    "bumper",
+    "buffer"
+  ],
+  "open_end_roles": [
+    "cassette"
+  ],
+  "sources": {
+    "min_radius": "NMRA RP-11 (March 2018), O scale: 40 in is class I (freight cars to 60 ft), the class ho-default's 22 in main follows; 32.5 in is class G (freight cars to 45 ft), as ho-default's 18 in. Longer equipment and brass models need more.",
+    "track_centers": "NMRA RP-7.1 (2017), modern era: 14 ft between straight tracks, 3.5 in at 1:48. Curves need more; see RP-7.2.",
+    "fouling_distance": "Same as track_centers.",
+    "overhead_clearance": "NMRA RP-7.1 (2017), modern era, dimension H: 23 ft above the railhead, 5.75 in. Classic era is 5.50 in.",
+    "min_fascia_in, min_backdrop_in": "Chosen to be more than NMRA RP-7.1 (2017), modern era, dimension A: 9 ft from the track center, 2.25 in. Here it is measured from the rail.",
+    "gauge": "1.25 in, XTrackCAD's O.",
+    "curve_compensation": "The HO rule of thumb, 32 / radius, scaled up by the gauge: 32 x 1.25 / 0.65.",
+    "vertical_easement_in, runaround_clear, car_spot_in": "ho-default's 12 in, 30 in and 6 in, scaled from 1:87.1 to 1:48.",
+    "max_reach_in": "Same in every scale: it depends on the person, not the trains.",
+    "everything else": "This project's own starting values, from no standard."
+  }
+}

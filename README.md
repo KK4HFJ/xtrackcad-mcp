@@ -1,5 +1,7 @@
 # xtrackcad-mcp
 
+[![Tests](https://github.com/KK4HFJ/xtrackcad-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/KK4HFJ/xtrackcad-mcp/actions/workflows/tests.yml) [![PyPI](https://img.shields.io/pypi/v/xtrackcad-mcp)](https://pypi.org/project/xtrackcad-mcp/)
+
 <!-- mcp-name: io.github.KK4HFJ/xtrackcad-mcp -->
 
 An [MCP](https://modelcontextprotocol.io) server that lets an AI read, build, check and draw
@@ -7,7 +9,7 @@ An [MCP](https://modelcontextprotocol.io) server that lets an AI read, build, ch
 
 Ask for "a run-around with #5 turnouts and an engine house spur" and the AI can place real track
 parts, join them end to end, check the result against your railroad's standards, and have
-XTrackCAD itself open the plan and export a picture. It works in On30, HO and N.
+XTrackCAD itself open the plan and export a picture. It works in On30, HO, N, O and OO.
 
 ![Chilkoot Junction, drawn by this server](https://raw.githubusercontent.com/KK4HFJ/xtrackcad-mcp/main/docs/junction-render.png)
 
@@ -70,14 +72,21 @@ Say which scale you model in, and the matching track library and rules are used.
 | On30 | Bachmann E-Z Track, made by `setup-library` | `cmt` | "Start an On30 plan for a 12 x 8 ft room with a run-around and a mine spur." |
 | HO | Bachmann E-Z Track | `ho-default` | "Build an HO 4x8 oval with 22 in curves and a passing siding, then check it." |
 | N | Bachmann E-Z Track | `n-default` | "Build an N scale oval in Kato Unitrack on a 60 x 30 in table and show me a picture." |
+| O (US, 1:48) | none; name one, such as `O-Atlas2Rail` | `o-us-default` | "Start an O scale switching layout, 16 x 2 ft, in Atlas 2-rail." |
+| O(Fine) (British 7 mm, 1:43.5) | none; name one, such as `O-Peco-Bullhead` | `o-uk-default` | "Start a 7 mm branch terminus, 16 x 2 ft, in Peco bullhead." |
+| OO (British, 1:76.2) | none; name one, such as `OO-Peco-Code75Bullhead` | `oo-default` | "Start an OO fiddle-yard-to-terminus layout, 8 x 2 ft, in Peco bullhead." |
 
-`ho-default` and `n-default` are starting points, not standards. Check them against your own
+For British 7 mm, start the layout in XTrackCAD's scale "O(Fine)" (or "ScaleSeven"), not "O", which is
+US 1:48. Peco's O libraries work in both. Their bullhead range has turnouts but no plain track, so use
+`add_cut_track` between them, as flexible track.
+
+The default rule sets are starting points, not standards. Check them against your own
 locomotives, cars and track before you build. Each file in
 [`src/xtcmcp/rules`](https://github.com/KK4HFJ/xtrackcad-mcp/tree/main/src/xtcmcp/rules) says where its values come from. `cmt` is one
 railroad's own rules, as an example.
 
-XTrackCAD has libraries for other scales. The tools work with them, but there are no rules to check them
-against until you [write your own](#rules).
+XTrackCAD has libraries for other scales too. The tools work with them, but there are no rules to check
+them against until you [write your own](#rules).
 
 For a finished plan to look at, see the
 [Chilkoot Mining & Timber](https://github.com/KK4HFJ/xtrackcad-mcp/blob/main/examples/chilkoot/README.md).
@@ -242,8 +251,26 @@ too: pass its name in `libraries` when you start a layout. `list_parts` shows th
 | Length allowed for one car | 6 in, for short ore, coal and log cars | 6 in | 3.5 in |
 | A piece that has to be cut | a fault | allowed | allowed |
 
-HO and N clearance and track centers are from
-[NMRA RP-7.1](https://www.nmra.org/index-nmra-standards-and-recommended-practices), modern era. Tracks side
+| Rule | `o-us-default` | `o-uk-default` | `oo-default` |
+| --- | --- | --- | --- |
+| Radius on main and climb, at least | 40 in | 72 in (1.8 m) | 19.9 in (505 mm) |
+| Radius on spurs, sidings, run-arounds and loops, at least | 32.5 in | 36 in (915 mm) | 17.2 in (438 mm) |
+| Grade, with an allowance added on curves, at most | 3% | 2.75% (1 in 36) | 2.75% (1 in 36) |
+| Allowance on curves, in percent | 62 / radius | 62 / radius | 32 / radius |
+| Length to ease a change of grade over | 22 in | 24 in | 14 in |
+| Run-around length between fouling points, at least | 55 in | 36 in | 20 in |
+| Clearance from a railhead to the underside of what crosses above, at least | 5.75 in | 3.75 in | 2.2 in |
+| Centers of parallel straight tracks, at least | 3.5 in | 3.15 in (80 mm) | 2 in (51 mm) |
+| Near rail to the fascia, and far rail to the backdrop, at least | 2.5 in | 2 in | 1.5 in |
+| Length allowed for one car or wagon | 11 in | 5 in | 3 in |
+
+HO, N and US O clearance and track centers are from
+[NMRA RP-7.1](https://www.nmra.org/index-nmra-standards-and-recommended-practices), modern era, and their
+radii from NMRA RP-11. British 7 mm radii and track centres are from the
+[Gauge O Guild](https://www.gaugeoguild.com/) manual; for a minor branch line the Guild gives 48 in
+(1.22 m) on the main. OO radii are set-track sizes and its track centres Peco Streamline's. British
+overhead clearance is scaled from the W6A loading gauge with a little room added; it is not from a
+standard. Tracks side
 by side on curves need more room than that, and this is not checked.
 
 These are the same in every set:
@@ -277,12 +304,14 @@ it, and pass that name to `check_layout`. The copy's `scales` and `gauge` should
 
 ## Limits
 
-- XTrackCAD draws the #6 turnouts (44135, 44136) 11.5 in long, but owners measure 15.5 in, so
-  `setup-library` redraws them. Where the diverging end sits comes from one owner's measurements.
-  Check a real one before you buy or cut to a plan. The other turnouts are XTrackCAD's, unmeasured.
-- That correction is only in the On30 library. In HO the #6 turnouts are still XTrackCAD's, 11.5 in long.
-  `list_parts` and `add_part` warn about them, and `close_gap` won't use them.
-- If you ran `setup-library` before this fix, run it again. Plans already saved keep the old, short #6 turnouts, so lay them out again.
+- XTrackCAD draws the E-Z Track #6 turnouts 11.5 in long, but they are 15.5 in: a 44560 measured
+  15.5 to 15.6 in on each leg, and Model Railroader's review (June 2007) gives 15 15/32 in. They are
+  redrawn at 15.5 in in HO and On30. Where the diverging end sits comes from one owner's measurements.
+  The other turnouts are XTrackCAD's, unmeasured.
+- Plans saved before 0.4.0 (HO) or before the On30 fix keep the old, short #6 turnouts, so lay them out again.
+- XTrackCAD lists the #6 turnouts as 44135 and 44136, which Bachmann sells as the E-Z Command DCC
+  versions. `list_parts` and `parts_list` give the plain ones, 44559 (left) and 44560 (right), and either
+  number finds them.
 - XTrackCAD's N library names straight 44883 "15 in" but draws it 10 in long. `list_parts` warns about it,
   and `close_gap` won't use it. Measure one.
 - A fouling point is where track centers are as close as `fouling_distance` in the rules: 3 in for `cmt`.
