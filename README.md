@@ -1,6 +1,6 @@
 # xtrackcad-mcp
 
-[![Tests](https://github.com/KK4HFJ/xtrackcad-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/KK4HFJ/xtrackcad-mcp/actions/workflows/tests.yml) [![PyPI](https://img.shields.io/pypi/v/xtrackcad-mcp)](https://pypi.org/project/xtrackcad-mcp/)
+[![Tests](https://github.com/KK4HFJ/xtrackcad-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/KK4HFJ/xtrackcad-mcp/actions/workflows/tests.yml) [![PyPI](https://img.shields.io/pypi/v/xtrackcad-mcp)](https://pypi.org/project/xtrackcad-mcp/) [![M8ven Verified](https://m8ven.ai/api/agent-verify/badge?id=973a1c43483cadf5)](https://m8ven.ai/verified/verify?id=973a1c43483cadf5)
 
 <!-- mcp-name: io.github.KK4HFJ/xtrackcad-mcp -->
 
