@@ -219,7 +219,7 @@ About the HTTP server:
 | `describe` | Every track, joint, height and open endpoint |
 | `check_layout` | Check the plan against a rule set |
 | `set_deck_thickness` | Set how thick the bridge is at one crossing |
-| `set_benchwork`, `mark_access` | Draw the decks' edges and access openings |
+| `set_benchwork`, `mark_access`, `remove_access` | Draw the decks' edges, and add or remove access openings |
 | `ease_grades` | Mark a vertical easement at each change of grade |
 | `parts_list` | Count the parts, with cut pieces listed separately |
 | `profile` | Heights and grades along a run |
@@ -291,7 +291,9 @@ A track's role comes from the name of its XTrackCAD layer: Main, Climb, Spur, Si
 Loop, Industry, Cassette or Gate. Anything else counts as main.
 
 `set_benchwork` draws a deck's front and back edges, and `mark_access` marks a reach-through opening or
-removable scenery, where too long a reach is a warning instead of a fault. Both are kept as drawn lines
+removable scenery, where too long a reach is a warning instead of a fault. An opening is a rectangle,
+or round with `diameter`. `replace=true` clears the deck's other openings first, and `remove_access`
+removes one by the number `describe` gives it. Both are kept as drawn lines
 on layers such as "Benchwork lower fascia (36 in)", so XTrackCAD shows and saves them. Fascia and reach
 are only checked where benchwork is drawn.
 

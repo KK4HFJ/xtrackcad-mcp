@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from xtcmcp.benchwork import add_access, decks, set_deck
+from xtcmcp.benchwork import add_access, circle, decks, remove_access, set_deck
 from xtcmcp.checks import check, load_rules, profile
 from xtcmcp.easements import mark as ease
 from xtcmcp.driver import XTrackCAD, missing_programs
@@ -392,6 +392,46 @@ def test_an_access_opening_turns_a_reach_fault_into_a_warning():
     assert rules_hit(lay) == ["reach"] and len(check(lay)["warnings"]) == 1
 
 
+def test_access_spots_can_be_replaced_and_removed():
+    lay = on_deck(40, 36, rails=40 - 26 + 0.325)
+    add_access(lay, "lower", "reach-through opening", 0, 0, 5, 5)        # in the wrong place
+    assert rules_hit(lay) == ["reach"]
+    add_access(lay, "lower", "removable scenery", 8, 20, 12, 60)
+    assert len(decks(lay)[0].access) == 2 and rules_hit(lay) == []
+    add_access(lay, "lower", "reach-through opening", 8, 20, 12, 60, replace=True)
+    (spot,) = decks(lay)[0].access
+    assert spot[0] == "reach-through opening" and rules_hit(lay) == []
+    remove_access(lay, "lower", 1)
+    assert decks(lay)[0].access == [] and rules_hit(lay) == ["reach"]
+    with pytest.raises(LayoutError, match="no access spot 1; it has none"):
+        remove_access(lay, "lower", 1)
+
+
+def test_removing_one_access_spot_keeps_the_others():
+    lay = on_deck(40, 36, rails=40 - 26 + 0.325)
+    for x in (0, 30, 60):
+        add_access(lay, "lower", "reach-through opening", x, 0, 5, 5)
+    remove_access(lay, "lower", 2)
+    assert [s[0][0] for _, s in decks(lay)[0].access] == [0, 60]
+    with pytest.raises(LayoutError, match="it has 1 to 2"):
+        remove_access(lay, "lower", 3)
+
+
+def test_a_round_access_opening():
+    lay = on_deck(40, 36, rails=40 - 26 + 0.325)
+    add_access(lay, "lower", "reach-through opening", 14, 48, diameter=80)
+    (kind, shape), = decks(lay)[0].access
+    (cx, cy), d = circle(shape)
+    assert (cx, cy, d) == (pytest.approx(14), pytest.approx(48), pytest.approx(80))
+    report = check(lay)
+    assert report["ok"] and "access opening" in report["warnings"][0]["message"]
+    assert circle([(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)]) is None
+    with pytest.raises(LayoutError, match="not both"):
+        add_access(lay, "lower", "reach-through opening", 14, 48, 5, 5, diameter=10)
+    with pytest.raises(LayoutError, match="width and depth for a rectangle"):
+        add_access(lay, "lower", "reach-through opening", 14, 48)
+
+
 def test_an_opening_does_not_excuse_a_fascia_fault():
     lay = on_deck(20, 36, rails=18.2)
     add_access(lay, "lower", "reach-through opening", 0, 0, 20, 96)
@@ -418,12 +458,16 @@ def test_each_track_is_checked_against_its_own_deck():
 def test_xtrackcad_keeps_the_benchwork(tmp_path):
     lay = on_deck(40, 36, rails=14.325, high=54)
     add_access(lay, "lower", "reach-through opening", 8, 20, 12, 60)
+    add_access(lay, "lower", "removable scenery", 14, 80, diameter=10)
     (tmp_path / "a.xtc").write_bytes(lay.doc.dump())
     with XTrackCAD(tmp_path / "a.xtc", [on30_path()]) as x:
         assert x.unexpected_windows() == []
         x.resave(tmp_path / "b.xtc")
     back = Layout(XtcFile.read(tmp_path / "b.xtc"), PARTS)
     assert decks(back) == decks(lay) and check(back) == check(lay)
+    assert circle(decks(back)[0].access[1][1]) is not None
+    remove_access(back, "lower", 1)
+    assert [k for k, _ in decks(back)[0].access] == ["removable scenery"]
 
 
 # --- stock pieces only -------------------------------------------------------

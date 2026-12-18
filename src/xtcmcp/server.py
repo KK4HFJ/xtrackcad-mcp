@@ -398,18 +398,40 @@ def set_benchwork(deck: str, railhead: float, fascia: list[list[float]],
     return {"benchwork": describe_decks()}
 
 
-@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False,
                       openWorldHint=False))
-def mark_access(deck: str, x: float, y: float, width: float, depth: float,
-                kind: str = benchwork.KINDS[0]) -> dict:
+def mark_access(deck: str, x: float, y: float, width: float | None = None,
+                depth: float | None = None, kind: str = benchwork.KINDS[0],
+                diameter: float | None = None, replace: bool = False) -> dict:
     """Mark a spot on a deck where track can be reached another way than over the fascia.
 
-    The spot is a rectangle: x, y is its southwest corner, width runs east and depth north.
+    A rectangle: x, y is its southwest corner, width runs east and depth north. A round
+    opening: give diameter instead of width and depth, and x, y is its centre.
     kind is "reach-through opening" or "removable scenery". Track inside it that is too far
-    from the fascia is then a warning, not a fault.
+    from the fascia is then a warning, not a fault. With replace=true the deck's other access
+    spots are removed first; otherwise this one is added beside them. remove_access removes one.
     """
-    benchwork.add_access(current(), deck, kind, x, y, width, depth)
+    benchwork.add_access(current(), deck, kind, x, y, width, depth,
+                         diameter=diameter, replace=replace)
     return {"benchwork": describe_decks()}
+
+
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False,
+                      openWorldHint=False))
+def remove_access(deck: str, index: int) -> dict:
+    """Remove one access spot from a deck. index is the spot's number in describe's
+    benchwork list, counted from 1; the spots after it move up one."""
+    benchwork.remove_access(current(), deck, index)
+    return {"benchwork": describe_decks()}
+
+
+def describe_access(n: int, kind: str, shape) -> dict:
+    round_ = benchwork.circle(shape)
+    if round_:
+        (cx, cy), d = round_
+        return {"index": n, "kind": kind, "shape": "circle",
+                "center": [round(cx, 3), round(cy, 3)], "diameter": round(d, 3)}
+    return {"index": n, "kind": kind, "shape": "outline", "outline": shape}
 
 
 def optional_rules(name: str) -> dict | None:
@@ -420,7 +442,7 @@ def optional_rules(name: str) -> dict | None:
 def describe_decks() -> list[dict]:
     return [{"deck": d.name, "railhead": [d.low, d.high], "fascia": d.fascia,
              "backdrop": d.backdrop,
-             "access": [{"kind": k, "outline": s} for k, s in d.access]}
+             "access": [describe_access(n, k, s) for n, (k, s) in enumerate(d.access, 1)]}
             for d in benchwork.decks(current())]
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3
+
+- `mark_access` takes `replace=true`, which removes the deck's other access spots first, and
+  `diameter`, for a round opening centred on x, y.
+- `remove_access` removes one access spot by its number.
+- `describe` numbers each deck's access spots and gives a round one as a centre and diameter.
+
 ## 0.4.2
 
 - The tool hints are written next to each tool, where checkers that read the source find them.

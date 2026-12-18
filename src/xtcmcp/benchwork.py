@@ -6,6 +6,7 @@ shows them and saves them. The heights in the name are the railheads that the de
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -18,6 +19,7 @@ NAME = re.compile(r"Benchwork (.+) (fascia|backdrop|" + "|".join(KINDS)
                   + r") \(([\d.]+)(?: to ([\d.]+))? in\)")
 COLORS = {"fascia": 0x8B4513, "backdrop": 0x1F4E79, KINDS[0]: 0x2E8B57, KINDS[1]: 0x2E8B57}
 WIDTH = 0.25
+SIDES = 72                  # a round opening is drawn as a polygon with this many sides
 
 
 @dataclass
@@ -28,6 +30,7 @@ class Deck:
     fascia: list[Point] = field(default_factory=list)
     backdrop: list[Point] = field(default_factory=list)
     access: list[tuple[str, list[Point]]] = field(default_factory=list)
+    drawings: list[Record] = field(default_factory=list, compare=False, repr=False)  # each spot's record
 
     @property
     def outline(self) -> list[Point]:
@@ -61,6 +64,11 @@ def within(p: Point, shape: list[Point], edge=0.05) -> bool:
 
 def drawn_lines(layout: Layout, layer: int) -> list[list[Point]]:
     """The polylines drawn on a layer, one for each drawing record."""
+    return [pts for _, pts in drawn(layout, layer)]
+
+
+def drawn(layout: Layout, layer: int) -> list[tuple[Record, list[Point]]]:
+    """Each drawing record on a layer, with its polyline."""
     out = []
     for r in layout.doc.records:
         h = r.head if r.kind == "DRAW" else []
@@ -74,7 +82,7 @@ def drawn_lines(layout: Layout, layer: int) -> list[list[Point]]:
             ends = [(v[0], v[1]), (v[3], v[4]) if t[0] in ("L3", "L4") else (v[2], v[3])]
             pts += [transform(p, origin, angle) for p in (ends if not pts else ends[1:])]
         if pts:
-            out.append(pts)
+            out.append((r, pts))
     return out
 
 
@@ -83,15 +91,16 @@ def decks(layout: Layout) -> list[Deck]:
     found: dict[str, Deck] = {}
     for layer, name in layout.layers.items():
         m = NAME.fullmatch(name)
-        drawn = drawn_lines(layout, layer) if m else []
-        if not drawn:
+        lines = drawn(layout, layer) if m else []
+        if not lines:
             continue
         low = float(m[3])
         d = found.setdefault(m[1], Deck(m[1], low, float(m[4] or low)))
         if m[2] in KINDS:
-            d.access += [(m[2], shape) for shape in drawn]
+            d.access += [(m[2], shape) for _, shape in lines]
+            d.drawings += [r for r, _ in lines]
         else:
-            setattr(d, m[2], [p for line in drawn for p in line])
+            setattr(d, m[2], [p for _, line in lines for p in line])
     return [d for d in found.values() if d.fascia and d.backdrop]
 
 
@@ -138,16 +147,66 @@ def set_deck(layout: Layout, deck: str, fascia, backdrop, low: float, high: floa
         _draw(layout, deck, name, low, high, line)
 
 
-def add_access(layout: Layout, deck: str, kind: str, x: float, y: float,
-               width: float, depth: float):
-    """Mark a rectangle, given by its southwest corner, where the track can be reached."""
-    layout._editable()
-    if kind not in KINDS:
-        raise LayoutError(f"kind must be {' or '.join(KINDS)}")
-    if width <= 0 or depth <= 0:
-        raise LayoutError("width and depth must be above 0")
+def circle(shape: list[Point]) -> tuple[Point, float] | None:
+    """The centre and diameter, if the shape is a round opening as add_access draws one."""
+    ring = shape[:-1] if len(shape) > 1 and dist(shape[0], shape[-1]) < 1e-6 else shape
+    if len(ring) != SIDES:
+        return None
+    c = (sum(p[0] for p in ring) / SIDES, sum(p[1] for p in ring) / SIDES)
+    radii = [dist(c, p) for p in ring]
+    if max(radii) - min(radii) > 1e-3 * max(radii):
+        return None
+    return c, 2 * max(radii)
+
+
+def _deck(layout: Layout, deck: str) -> Deck:
     d = next((d for d in decks(layout) if d.name == deck), None)
     if not d:
         raise LayoutError(f"no deck called {deck!r}; use set_benchwork first")
-    _draw(layout, deck, kind, d.low, d.high,
-          [(x, y), (x + width, y), (x + width, y + depth), (x, y + depth), (x, y)])
+    return d
+
+
+def add_access(layout: Layout, deck: str, kind: str, x: float, y: float,
+               width: float | None = None, depth: float | None = None, *,
+               diameter: float | None = None, replace: bool = False):
+    """Mark where the track can be reached: a rectangle given by its southwest corner and its
+    width and depth, or with a diameter, a round opening centred on x, y.
+
+    With replace, the deck's other access spots are removed first."""
+    layout._editable()
+    if kind not in KINDS:
+        raise LayoutError(f"kind must be {' or '.join(KINDS)}")
+    if diameter is None:
+        if width is None or depth is None:
+            raise LayoutError("give width and depth for a rectangle, or a diameter for a round opening")
+        if width <= 0 or depth <= 0:
+            raise LayoutError("width and depth must be above 0")
+        shape = [(x, y), (x + width, y), (x + width, y + depth), (x, y + depth), (x, y)]
+    else:
+        if width is not None or depth is not None:
+            raise LayoutError("give either a diameter or a width and depth, not both")
+        if diameter <= 0:
+            raise LayoutError("diameter must be above 0")
+        r = diameter / 2
+        shape = [(x + r * math.sin(2 * math.pi * i / SIDES), y + r * math.cos(2 * math.pi * i / SIDES))
+                 for i in range(SIDES)]
+        shape.append(shape[0])
+    d = _deck(layout, deck)
+    if replace:
+        _remove(layout, d.drawings)
+    _draw(layout, deck, kind, d.low, d.high, shape)
+
+
+def remove_access(layout: Layout, deck: str, index: int):
+    """Remove one access spot, numbered from 1 in the order decks() lists them."""
+    layout._editable()
+    d = _deck(layout, deck)
+    if not 1 <= index <= len(d.drawings):
+        have = f"1 to {len(d.drawings)}" if d.drawings else "none"
+        raise LayoutError(f"the {deck} deck has no access spot {index}; it has {have}")
+    _remove(layout, [d.drawings[index - 1]])
+
+
+def _remove(layout: Layout, records: list[Record]):
+    gone = {id(r) for r in records}
+    layout.doc.records = [r for r in layout.doc.records if id(r) not in gone]
