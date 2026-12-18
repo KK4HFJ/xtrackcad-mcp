@@ -499,7 +499,8 @@ def render(dpi: float = 10, labels: bool = False, show_faults: bool = True,
     return data.decode("utf-8") if format == "svg" else Image(data=data, format="png")
 
 
-@tool(ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+# Not read-only: it writes a temporary copy of the plan for XTrackCAD to open.
+@tool(ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True,
                       openWorldHint=False))
 def xtrackcad_screenshot(dpi: float = 10):
     """Have the real XTrackCAD open the layout and export a picture of it. Takes ~10 s.

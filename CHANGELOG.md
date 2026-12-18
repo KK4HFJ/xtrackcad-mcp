@@ -3,7 +3,7 @@
 ## 0.4.2
 
 - The tool hints are written next to each tool, where checkers that read the source find them.
-  The server sends the same hints as 0.4.1.
+  `xtrackcad_screenshot` is no longer marked read-only, as it writes a temporary copy of the plan.
 - `new_layout`, `open_layout` and `describe` give `server_version`, and the extension's
   description starts with its version, so you can tell which one is running.
 - A turnout curve too tight for the main line now says that its diverging leg is held to the
