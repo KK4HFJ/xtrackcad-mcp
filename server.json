@@ -4,12 +4,12 @@
   "title": "XTrackCAD",
   "description": "Build, check and draw XTrackCAD model railroad plans in On30, HO, N, O and OO",
   "repository": { "url": "https://github.com/KK4HFJ/xtrackcad-mcp", "source": "github" },
-  "version": "0.4.4",
+  "version": "0.4.5",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "xtrackcad-mcp",
-      "version": "0.4.4",
+      "version": "0.4.5",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         {

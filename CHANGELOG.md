@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.5
+
+- The desktop extension's name includes its version ("XTrackCAD 0.4.5"), as the Extensions
+  page now shows only the name and no longer the description.
+
 ## 0.4.4
 
 - A reach-through opening is now a place to reach from, as the operator stands in it: reach is

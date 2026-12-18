@@ -29,6 +29,9 @@ def test_the_manifest_is_valid(unpacked):
     manifest = json.loads((unpacked / "manifest.json").read_text("utf-8"))
     jsonschema.validate(manifest, SCHEMA)
     assert manifest["user_config"]["xtrkcad_path"]["required"]
+    version = manifest["version"]       # shown on the Extensions page, which shows only the name
+    assert manifest["display_name"] == f"XTrackCAD {version}"
+    assert manifest["description"].startswith(f"{version}: ")
     assert manifest["server"]["mcp_config"]["env"]["XTRKCAD_PATH"] == "${user_config.xtrkcad_path}"
     with pytest.raises(jsonschema.ValidationError):         # the schema does catch mistakes
         jsonschema.validate({**manifest, "server": {"type": "uv"}}, SCHEMA)

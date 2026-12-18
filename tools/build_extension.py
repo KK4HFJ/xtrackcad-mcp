@@ -29,6 +29,7 @@ def build(folder: Path) -> Path:
             data = path.read_bytes()
             if name == "manifest.json":         # the version, where the Extensions page shows it
                 m = json.loads(data)
+                m["display_name"] = f"{m['display_name']} {version}"
                 m["description"] = f"{version}: {m['description']}"
                 data = (json.dumps(m, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
             z.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
