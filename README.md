@@ -347,6 +347,11 @@ They make the On30 library, read and rewrite all of XTrackCAD's example layouts,
 On30, HO and N and a junction, plant faults to be found, and compare this server's picture with XTrackCAD's. Tests that
 need XTrackCAD are skipped if it is not installed.
 
+## Privacy
+
+It runs on your computer and sends nothing anywhere. See the
+[privacy policy](https://github.com/KK4HFJ/xtrackcad-mcp/blob/main/PRIVACY.md).
+
 ## License
 
 The bridge is under the [MIT License](https://github.com/KK4HFJ/xtrackcad-mcp/blob/main/LICENSE).

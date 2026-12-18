@@ -2,11 +2,12 @@
   "manifest_version": "0.4",
   "name": "xtrackcad-mcp",
   "display_name": "XTrackCAD",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Read, build, check and draw XTrackCAD model railroad plans",
   "author": { "name": "KK4HFJ", "url": "https://github.com/KK4HFJ" },
   "repository": { "type": "git", "url": "https://github.com/KK4HFJ/xtrackcad-mcp" },
   "license": "MIT",
+  "privacy_policies": ["https://github.com/KK4HFJ/xtrackcad-mcp/blob/main/PRIVACY.md"],
   "server": {
     "type": "uv",
     "entry_point": "server.py",

@@ -181,7 +181,15 @@ def test_files_stay_in_the_layouts_folder(tmp_path):
 def test_tools_offered(tmp_path):
     async def go():
         async with server(tmp_path) as t:
-            names = {x.name for x in (await t.session.list_tools()).tools}
+            tools = (await t.session.list_tools()).tools
+            names = {x.name for x in tools}
+            for x in tools:                 # every hint set, and none reaches the internet
+                a = x.annotations
+                hints = (a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint)
+                assert all(isinstance(h, bool) for h in hints) and not a.open_world_hint, x.name
+            by = {x.name: x.annotations for x in tools}
+            assert by["render"].read_only_hint and by["describe"].read_only_hint
+            assert by["remove_track"].destructive_hint and not by["add_part"].read_only_hint
             assert names == {
                 "list_parts", "new_layout", "open_layout", "save_layout", "add_part",
                 "add_cut_track", "close_gap", "remove_track", "set_elevation", "set_deck_thickness",

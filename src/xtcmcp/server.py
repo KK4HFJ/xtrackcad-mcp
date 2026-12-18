@@ -18,6 +18,7 @@ from pathlib import Path
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context, Image
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from . import benchwork, checks, easements, stock
 from .driver import XTrackCAD, library_contents, missing_programs
@@ -140,8 +141,26 @@ def current() -> Layout:
     return _state.get().layout
 
 
+# What each tool does to the open layout and the layouts folder, as (read only, destructive,
+# idempotent). Destructive: it replaces or removes something that was there. No tool reaches
+# the internet, so none is open-world.
+HINTS = {
+    "list_parts": (True, False, True), "describe": (True, False, True),
+    "check_layout": (True, False, True), "parts_list": (True, False, True),
+    "profile": (True, False, True), "render": (True, False, True),
+    "xtrackcad_screenshot": (True, False, True),
+    "new_layout": (False, True, True), "open_layout": (False, True, True),
+    "save_layout": (False, True, True), "remove_track": (False, True, True),
+    "set_elevation": (False, True, True), "set_deck_thickness": (False, True, True),
+    "set_benchwork": (False, True, True), "ease_grades": (False, False, True),
+    "add_part": (False, False, False), "add_cut_track": (False, False, False),
+    "close_gap": (False, False, False), "mark_access": (False, False, False),
+}
+
+
 def tool(fn):
     """Register a tool. ToolError is the only kind whose message reaches the client."""
+    read_only, destructive, idempotent = HINTS[fn.__name__]
     @functools.wraps(fn)
     def wrapped(ctx, **kwargs):
         try:
@@ -157,7 +176,9 @@ def tool(fn):
     del wrapped.__wrapped__
     wrapped.__signature__ = sig.replace(parameters=[*sig.parameters.values(), ctx])
     wrapped.__annotations__ = {**fn.__annotations__, "ctx": Context}
-    return mcp.tool(structured_output=False)(wrapped)
+    hints = ToolAnnotations(read_only_hint=read_only, destructive_hint=destructive,
+                            idempotent_hint=idempotent, open_world_hint=False)
+    return mcp.tool(structured_output=False, annotations=hints)(wrapped)
 
 
 def after(result: dict) -> dict:

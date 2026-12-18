@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Every tool says whether it only reads, replaces or removes something, and can be repeated
+  safely (MCP tool annotations). None reaches the internet.
+- A privacy policy, [PRIVACY.md](PRIVACY.md), linked from the README and the extension.
+
 ## 0.4.0
 
 - Rule sets for O and OO: `o-us-default` (1:48, from NMRA RP-11 and RP-7.1), `o-uk-default` (British
