@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 from . import easements
-from .benchwork import decks, to_line, within
+from .benchwork import KINDS, decks, to_line, within
 from .geometry import Arc, Line, bearing, crossing, dist, heading, point_to_segment, turn
 from .layout import Layout, Route, Track
 from .stock import cut_length, facing, span, straight_run
@@ -502,14 +502,22 @@ class Checker:
         return table[-1][1]
 
     def benchwork(self):
-        """Yield (is it a warning, fault) for track against its deck's front and back edges."""
+        """Yield (is it a warning, fault) for track against its deck's front and back edges.
+
+        Reach is measured from the fascia or from the edge of a reach-through opening, where the
+        operator stands, whichever is nearer. Track inside removable scenery that is too far to
+        reach is a warning. With min_access_margin_in, track must keep that much deck between its
+        near rail and a reach-through opening."""
         front, back = self.rules["min_fascia_in"], self.rules["min_backdrop_in"]
-        found: dict[tuple, dict] = {}       # (rule, deck, access) -> route -> worst place
+        margin = self.rules.get("min_access_margin_in")
+        found: dict[tuple, dict] = {}       # (rule, deck, scenery, measured from) -> route -> worst
 
         def note(key, r, excess, p, value, limit):
             hits = found.setdefault(key, {})
             if id(r) not in hits or excess > hits[id(r)][1]:
                 hits[id(r)] = (r, excess, p, value, limit)
+        holes = {d.name: [(n, [*s, s[0]]) for n, (k, s) in enumerate(d.access, 1) if k == KINDS[0]]
+                 for d in self.decks}
         for r in self.outlines:
             pts = r.points(1.0)
             low, high = self._heights(r)
@@ -523,31 +531,52 @@ class Checker:
                 if d is None:
                     d = min(here, key=lambda d: to_line(p, [*d.outline, d.outline[0]]))
                     past = to_line(p, [*d.outline, d.outline[0]]) + self.half_gauge
-                    note(("benchwork", d.name, None), r, past, p, -past, 0)
+                    note(("benchwork", d.name, None, None), r, past, p, -past, 0)
                     continue
                 f, b = to_line(p, d.fascia), to_line(p, d.backdrop) - self.half_gauge
                 if f - self.half_gauge < front - EPS:
-                    note(("fascia", d.name, None), r, -f, p, f - self.half_gauge, front)
+                    note(("fascia", d.name, None, None), r, -f, p, f - self.half_gauge, front)
                 if b < back - EPS:
-                    note(("backdrop", d.name, None), r, -b, p, b, back)
+                    note(("backdrop", d.name, None, None), r, -b, p, b, back)
+                reach, source = f + self.half_gauge, "fascia"
+                for n, ring in holes[d.name]:
+                    edge = to_line(p, ring)
+                    inside = within(p, ring[:-1], edge=0)
+                    near = -(edge + self.half_gauge) if inside else edge - self.half_gauge
+                    if margin is not None and near < margin - EPS:
+                        note(("access margin", d.name, None, n), r, -near, p, near, margin)
+                    away = 0.0 if inside else edge + self.half_gauge     # in the hole: at hand
+                    if away < reach:
+                        reach, source = away, n
                 limit = self.reach_limit(z)
-                if f + self.half_gauge > limit + EPS:
-                    note(("reach", d.name, d.spot(p)), r, f + self.half_gauge - limit, p,
-                         f + self.half_gauge, round(limit, 2))
-        for (rule, deck, spot), hits in found.items():
+                if reach > limit + EPS:
+                    scenery = next((k for k, s in d.access if k != KINDS[0] and within(p, s)), None)
+                    note(("reach", d.name, scenery, source), r, reach - limit, p,
+                         reach, round(limit, 2))
+        for (rule, deck, spot, source), hits in found.items():
             for run in self._grouped([(h[0], h[1]) for h in hits.values()]):
                 r = max(run, key=lambda x: x[1])[0]
                 _, _, p, value, limit = hits[id(r)]
+                where = f"the {deck} deck's fascia" if source == "fascia" else \
+                    f"the edge of the {deck} deck's access area {source} ({KINDS[0]})"
                 text = {"benchwork": f"track is {-value:.2f} in off the {deck} deck",
                         "fascia": f"{self._far(r, 'near')} is {value:.2f} in from the {deck} deck's fascia; "
                                   f"it needs {limit:g} in",
                         "backdrop": f"{self._far(r)} is {value:.2f} in from the {deck} deck's backdrop; "
                                     f"it needs {limit:g} in",
-                        "reach": f"{self._far(r)} is {value:.2f} in from the {deck} deck's fascia; "
-                                 f"the reach limit there is {limit:g} in"}[rule]
+                        "reach": f"{self._far(r)} is {value:.2f} in from {where}, the nearest place "
+                                 f"to reach from; the reach limit there is {limit:g} in",
+                        "access margin": (
+                            f"{self._far(r, 'near')} is {value:.2f} in from {where}; it needs "
+                            f"{limit:g} in of deck" if value >= 0 else
+                            f"track runs into the {deck} deck's access area {source} "
+                            f"({KINDS[0]}), {-value:.2f} in past its edge; it needs {limit:g} in of deck")}[rule]
                 if spot:
                     text = f"access opening ({spot}): {text}"
-                yield bool(spot), _fault(rule, text, [x[0].track.id for x in run], p, value, limit)
+                fault = _fault(rule, text, [x[0].track.id for x in run], p, value, limit)
+                if rule in ("reach", "access margin"):
+                    fault["measured_from"] = "fascia" if source == "fascia" else f"access area {source}"
+                yield bool(spot), fault
 
     def cut_pieces(self):
         if not self.rules["stock_pieces_only"]:

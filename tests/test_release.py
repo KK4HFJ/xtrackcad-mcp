@@ -40,7 +40,7 @@ def test_the_example_plan_passes_its_rules():
     lay = Layout(XtcFile.read(ROOT / "examples/chilkoot/chilkoot.xtc"))
     assert lay.scale == "On30" and lay.room == (324, 240)
     got = check(lay)
-    assert got["faults"] == [] and [w["rule"] for w in got["warnings"]] == ["reach"]
+    assert got["faults"] == [] and got["warnings"] == []
 
 
 def test_no_parts_library_is_in_the_repository():

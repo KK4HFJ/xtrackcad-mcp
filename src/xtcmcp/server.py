@@ -407,8 +407,10 @@ def mark_access(deck: str, x: float, y: float, width: float | None = None,
 
     A rectangle: x, y is its southwest corner, width runs east and depth north. A round
     opening: give diameter instead of width and depth, and x, y is its centre.
-    kind is "reach-through opening" or "removable scenery". Track inside it that is too far
-    from the fascia is then a warning, not a fault. With replace=true the deck's other access
+    kind is "reach-through opening", a hole in the deck the operator stands in: reach is then
+    measured from its edge or the fascia, whichever is nearer, and the track must keep the
+    rules' min_access_margin_in of deck between its near rail and the hole. Or "removable
+    scenery": track inside it that is too far from the fascia is then a warning, not a fault. With replace=true the deck's other access
     spots are removed first; otherwise this one is added beside them. remove_access removes one.
     """
     benchwork.add_access(current(), deck, kind, x, y, width, depth,

@@ -34,6 +34,7 @@
   "deck_thickness_in": 1,
   "min_fascia_in": 2.5,
   "min_backdrop_in": 2.5,
+  "min_access_margin_in": 3,
   "max_reach_in": [
     [
       36,
@@ -63,6 +64,7 @@
     "gauge": "1.25 in, XTrackCAD's O.",
     "curve_compensation": "The HO rule of thumb, 32 / radius, scaled up by the gauge: 32 x 1.25 / 0.65.",
     "vertical_easement_in, runaround_clear, car_spot_in": "ho-default's 12 in, 30 in and 6 in, scaled from 1:87.1 to 1:48.",
+    "min_access_margin_in": "Deck to leave between a reach-through opening and the near rail, so the opening can be cut without cutting the subroadbed. Same in every scale.",
     "max_reach_in": "Same in every scale: it depends on the person, not the trains.",
     "everything else": "This project's own starting values, from no standard."
   }

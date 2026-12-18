@@ -291,7 +291,10 @@ A track's role comes from the name of its XTrackCAD layer: Main, Climb, Spur, Si
 Loop, Industry, Cassette or Gate. Anything else counts as main.
 
 `set_benchwork` draws a deck's front and back edges, and `mark_access` marks a reach-through opening or
-removable scenery, where too long a reach is a warning instead of a fault. An opening is a rectangle,
+removable scenery. A reach-through opening is a hole the operator stands in: reach is measured from its
+edge or from the fascia, whichever is nearer, and the track must keep `min_access_margin_in` of deck
+(3 in) between its near rail and the hole. Under removable scenery, too long a reach is a warning
+instead of a fault. An opening is a rectangle,
 or round with `diameter`. `replace=true` clears the deck's other openings first, and `remove_access`
 removes one by the number `describe` gives it. Both are kept as drawn lines
 on layers such as "Benchwork lower fascia (36 in)", so XTrackCAD shows and saves them. Fascia and reach

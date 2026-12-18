@@ -33,6 +33,7 @@
   "deck_thickness_in": 1,
   "min_fascia_in": 1.5,
   "min_backdrop_in": 1.5,
+  "min_access_margin_in": 3,
   "max_reach_in": [
     [
       36,
@@ -62,6 +63,7 @@
     "gauge": "16.5 mm, as HO.",
     "curve_compensation": "The HO rule of thumb, 32 / radius; OO has the same gauge.",
     "car_spot_in": "A four-wheel wagon of about 5.3 m over buffers, 2.75 in, rounded up. Use your own longest.",
+    "min_access_margin_in": "Deck to leave between a reach-through opening and the near rail, so the opening can be cut without cutting the subroadbed. Same in every scale.",
     "max_reach_in": "Same in every scale: it depends on the person, not the trains.",
     "everything else": "This project's own starting values, from no standard."
   }

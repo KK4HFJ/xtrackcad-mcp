@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.4
+
+- A reach-through opening is now a place to reach from, as the operator stands in it: reach is
+  measured from its edge or the fascia, whichever is nearer. Before, it only excused track
+  inside it, the way removable scenery still does.
+- New rule `min_access_margin_in` (3 in in every included set): track must keep that much deck
+  between its near rail and a reach-through opening, and must not run into one. A reach-through
+  opening drawn over the track now faults; mark that as removable scenery instead.
+- Reach and margin faults give `measured_from`: the fascia, or access area n.
+- The Chilkoot example's upper deck has the 29 in round opening from Book Two in place of the
+  old rectangle, and now checks with no faults or warnings.
+
 ## 0.4.3
 
 - `mark_access` takes `replace=true`, which removes the deck's other access spots first, and

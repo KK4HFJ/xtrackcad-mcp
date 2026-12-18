@@ -26,6 +26,7 @@
   "deck_thickness_in": 1,
   "min_fascia_in": 1,
   "min_backdrop_in": 1,
+  "min_access_margin_in": 3,
   "max_reach_in": [[36, 24], [54, 18]],
   "track_centers": 1.05,
   "car_spot_in": 3.5,
@@ -41,6 +42,7 @@
     "gauge": "9 mm.",
     "car_spot_in": "A 40 ft car with its couplers, about 3.2 in, rounded up. Use your own longest car.",
     "curve_compensation": "The HO rule of thumb, 32 / radius, reduced from 1:87.1 to 1:160.",
+    "min_access_margin_in": "Deck to leave between a reach-through opening and the near rail, so the opening can be cut without cutting the subroadbed. Same in every scale.",
     "max_reach_in": "Same in every scale: it depends on the person, not the trains.",
     "everything else": "This project's own starting values, from no standard."
   }

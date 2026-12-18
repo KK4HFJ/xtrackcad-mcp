@@ -20,6 +20,7 @@
   "min_fascia_in": 2,
   "min_backdrop_in": 3,
   "max_reach_in": [[36, 24], [54, 18]],
+  "min_access_margin_in": 3,
   "track_centers": 3,
   "car_spot_in": 6,
   "stock_pieces_only": true,

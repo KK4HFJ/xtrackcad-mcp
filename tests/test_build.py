@@ -381,10 +381,10 @@ def test_reach_shrinks_as_the_deck_rises(height, back, limit):
         assert faults[0]["value"] == pytest.approx(back, abs=0.01)
 
 
-def test_an_access_opening_turns_a_reach_fault_into_a_warning():
+def test_removable_scenery_turns_a_reach_fault_into_a_warning():
     lay = on_deck(40, 36, rails=40 - 26 + 0.325)
     assert rules_hit(lay) == ["reach"]
-    add_access(lay, "lower", "reach-through opening", 8, 20, 12, 60)
+    add_access(lay, "lower", "removable scenery", 8, 20, 12, 60)
     report = check(lay)
     assert report["ok"] and "access opening" in report["warnings"][0]["message"]
     lay = on_deck(40, 36, rails=40 - 26 + 0.325)
@@ -394,13 +394,13 @@ def test_an_access_opening_turns_a_reach_fault_into_a_warning():
 
 def test_access_spots_can_be_replaced_and_removed():
     lay = on_deck(40, 36, rails=40 - 26 + 0.325)
-    add_access(lay, "lower", "reach-through opening", 0, 0, 5, 5)        # in the wrong place
+    add_access(lay, "lower", "removable scenery", 0, 0, 5, 5)        # in the wrong place
     assert rules_hit(lay) == ["reach"]
     add_access(lay, "lower", "removable scenery", 8, 20, 12, 60)
     assert len(decks(lay)[0].access) == 2 and rules_hit(lay) == []
-    add_access(lay, "lower", "reach-through opening", 8, 20, 12, 60, replace=True)
+    add_access(lay, "lower", "removable scenery", 8, 20, 12, 60, replace=True)
     (spot,) = decks(lay)[0].access
-    assert spot[0] == "reach-through opening" and rules_hit(lay) == []
+    assert spot[0] == "removable scenery" and rules_hit(lay) == []
     remove_access(lay, "lower", 1)
     assert decks(lay)[0].access == [] and rules_hit(lay) == ["reach"]
     with pytest.raises(LayoutError, match="no access spot 1; it has none"):
@@ -419,7 +419,7 @@ def test_removing_one_access_spot_keeps_the_others():
 
 def test_a_round_access_opening():
     lay = on_deck(40, 36, rails=40 - 26 + 0.325)
-    add_access(lay, "lower", "reach-through opening", 14, 48, diameter=80)
+    add_access(lay, "lower", "removable scenery", 14, 48, diameter=80)
     (kind, shape), = decks(lay)[0].access
     (cx, cy), d = circle(shape)
     assert (cx, cy, d) == (pytest.approx(14), pytest.approx(48), pytest.approx(80))
@@ -432,9 +432,44 @@ def test_a_round_access_opening():
         add_access(lay, "lower", "reach-through opening", 14, 48)
 
 
+# The track runs north from y 30 to 57, 26 in back from the fascia at x 40: too far at 54 in.
+def test_track_is_reached_from_a_reach_through_opening():
+    lay = on_deck(40, 54, rails=40 - 26 + 0.325)
+    assert rules_hit(lay) == ["reach"]
+    add_access(lay, "lower", "reach-through opening", 25, 48, diameter=10)
+    report = check(lay)
+    assert report["ok"] and report["warnings"] == []
+
+
+def test_an_opening_too_far_away_does_not_help():
+    lay = on_deck(40, 54, rails=40 - 26 + 0.325)
+    add_access(lay, "lower", "reach-through opening", 35, 48, diameter=10)
+    (fault,) = check(lay)["faults"]
+    assert fault["rule"] == "reach" and fault["measured_from"] == "access area 1"
+    assert "access area 1 (reach-through opening), the nearest place to reach from" in fault["message"]
+    assert fault["value"] == pytest.approx(math.hypot(35 - 14, 48 - 30) - 5, abs=0.1)
+
+
+def test_reach_says_where_it_was_measured_from():
+    (fault,) = check(on_deck(40, 54, rails=40 - 26 + 0.325))["faults"]
+    assert fault["measured_from"] == "fascia" and "deck's fascia, the nearest" in fault["message"]
+
+
+@pytest.mark.parametrize("diameter,expect", [(14, []), (16, ["access margin"]), (30, ["access margin"])])
+def test_an_opening_keeps_deck_between_it_and_the_track(diameter, expect):
+    lay = on_deck(40, 54, rails=40 - 26 + 0.325)
+    add_access(lay, "lower", "reach-through opening", 25, 48, diameter=diameter)
+    faults = check(lay)["faults"]
+    assert [f["rule"] for f in faults] == expect
+    if expect:
+        f = faults[0]
+        assert f["limit"] == 3 and f["value"] == pytest.approx(25 - diameter / 2 - 14.65, abs=0.01)
+        assert ("runs into" in f["message"]) == (f["value"] < 0)
+
+
 def test_an_opening_does_not_excuse_a_fascia_fault():
     lay = on_deck(20, 36, rails=18.2)
-    add_access(lay, "lower", "reach-through opening", 0, 0, 20, 96)
+    add_access(lay, "lower", "removable scenery", 0, 0, 20, 96)
     assert rules_hit(lay) == ["fascia"]
 
 

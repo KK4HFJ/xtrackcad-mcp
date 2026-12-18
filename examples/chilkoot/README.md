@@ -12,8 +12,8 @@ a climb along the walls. It was built and checked with xtrackcad-mcp, using stoc
 
   > Use xtrackcad to open chilkoot.xtc, check it, and show me a picture.
 
-  The check should find no faults and one warning: track at an access opening that is out of reach from the
-  front of the upper deck.
+  The check should find no faults and no warnings. The upper deck's track inside the loop is reached from
+  a round opening, 29 in across, that the operator stands in.
 
 ## Before you build from it
 
